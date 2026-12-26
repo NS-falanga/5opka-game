@@ -25,8 +25,7 @@ button{color:#fff;font:800 16px system-ui,sans-serif;cursor:pointer}
 <div id="cnt" class="p">УДАРЫ И ЩИПКИ<b id="n">0</b><span id="best"></span></div>
 <div id="warn" class="p">Слишком быстро / похоже на макрос</div>
 <div id="side">
-<button class="p" id="rl" title="Повернуть">↶</button><button class="p" id="rr" title="Повернуть">↷</button>
-<button class="p" id="reset" title="Сброс камеры">⟲</button></div>
+</div>
 <div id="bar"><button class="p on" id="palm">✋ Ладонь</button><button class="p" id="fing">🤏 Пальцы</button></div>
 <div id="load">Загружаем легенду…</div>
 <script>
@@ -50,16 +49,16 @@ function viewProj(eye,r,u,f,tan,asp,near,far){
 function mm(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o}
 /* ---------- shaders ---------- */
 function prog(vs,fs){const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){
- const h=gl.createShader(t);gl.shaderSource(h,'#version 300 es\nprecision highp float;precision highp sampler2DShadow;\n'+s);gl.compileShader(h);
+ const h=gl.createShader(t);gl.shaderSource(h,'#version 300 es\nprecision highp float;precision highp sampler2DShadow;precision highp sampler3D;\n'+s);gl.compileShader(h);
  if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(h));gl.attachShader(p,h)}
  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));
  const u={};return{p,u:n=>n in u?u[n]:(u[n]=gl.getUniformLocation(p,n))}}
 const main=prog(`
-layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in vec2 aU;layout(location=3)in float aH;
-uniform mat4 VP,M,L;out vec3 wp,n,lp;out vec2 uv;out float heat;
-void main(){vec4 w=M*vec4(aP,1.);wp=w.xyz;n=mat3(M)*aN;uv=aU;heat=aH;vec4 l=L*vec4(wp+normalize(n)*.03,1.);lp=l.xyz*.5+.5;gl_Position=VP*w;}`,`
-in vec3 wp,n,lp;in vec2 uv;in float heat;out vec4 o;
-uniform sampler2D T,E;uniform sampler2DShadow S;uniform vec3 eye,right,color,emis;uniform float rough,metal,knit,back,glow;uniform int hasT,hasE;
+layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in vec2 aU;layout(location=3)in float aH;layout(location=4)in vec3 aR;
+uniform mat4 VP,M,L;out vec3 wp,n,lp,rp;out vec2 uv;out float heat;
+void main(){vec4 w=M*vec4(aP,1.);wp=w.xyz;n=mat3(M)*aN;uv=aU;heat=aH;rp=aR;vec4 l=L*vec4(wp+normalize(n)*.03,1.);lp=l.xyz*.5+.5;gl_Position=VP*w;}`,`
+in vec3 wp,n,lp,rp;in vec2 uv;in float heat;out vec4 o;
+uniform sampler2D T,E;uniform sampler2DShadow S;uniform vec3 eye,right,color,emis;uniform float rough,metal,knit,back,glow,heatMode;uniform sampler3D H3;uniform int hasT,hasE;
 vec3 lin(vec3 c){return pow(c,vec3(2.2));}
 void main(){
  vec3 N=normalize(n),V=normalize(eye-wp),K=normalize(vec3(-.45,.75,.65));
@@ -81,6 +80,13 @@ void main(){
  float fr=pow(1.-clamp(dot(N,V),0.,1.),3.),rs=dot(N,right);
  c+=fr*(clamp(rs,0.,1.)*vec3(1.2,.35,.04)+clamp(-rs,0.,1.)*vec3(.55,.12,1.1));
  vec3 em=emis*(hasE==1?lin(texture(E,uv).rgb):vec3(1));
+ if(heatMode>.5&&rp.x<900.){
+  ivec3 cl=ivec3(floor(rp/.14))+ivec3(16,0,8);float v=0.;
+  if(all(greaterThanEqual(cl,ivec3(0)))&&all(lessThan(cl,ivec3(32,56,16))))v=texelFetch(H3,cl,0).r;
+  float lum=dot(c,vec3(.3,.6,.1));c=mix(c,vec3(lum)*.5,.75);em*=.2;
+  if(v>0.){c=mix(c,mix(vec3(.02,.3,.07),vec3(.08,1.,.2),v),.35+.65*v);em+=vec3(0.,.7,.12)*v*v;
+   vec3 q=fract(rp/.14),d=min(q,1.-q),a=abs(normalize(n));
+   if((d.x<.07&&a.x<.7)||(d.y<.07&&a.y<.7)||(d.z<.07&&a.z<.7))c*=.55;}}
  float ga=clamp(dot(em,vec3(.6)),0.,1.);
  if(glow>0.&&uv.x<.3333&&uv.y<.5){vec2 q=vec2((uv.x*3.-.5)*.575,(.5556-uv.y*2.)*1.62)/.19;q.y+=.12;
   float k=q.x*q.x+q.y*q.y-1.,hv=k*k*k-q.x*q.x*q.y*q.y*q.y,in_=1.-smoothstep(-.02,.06,hv),halo=exp(-dot(q,q)*.55)*(1.-in_);
@@ -156,7 +162,7 @@ async function load(){
    color:p.baseColorFactor.slice(0,3),emis:md.emissiveFactor||[0,0,0],rough:p.roughnessFactor,metal:p.metallicFactor,knit:node.name.startsWith('stocking')?1:0};
   m.vao=gl.createVertexArray();gl.bindVertexArray(m.vao);
   m.bp=vbo(pos,0,3,0,0,0,!!m.group);m.bn=vbo(nrm,1,3,0,0,0,!!m.group);vbo(qu,2,2,gl.UNSIGNED_SHORT,true);
-  if(m.group){m.heat=new Float32Array(cnt);m.hold=new Float32Array(cnt);m.bh=vbo(m.heat,3,1,0,0,0,true);
+  if(m.group){m.heat=new Float32Array(cnt);m.hold=new Float32Array(cnt);m.bh=vbo(m.heat,3,1,0,0,0,true);vbo(m.rest,4,3);
    const map=new Map();m.weld=new Int32Array(cnt);for(let i=0;i<cnt;i++){const key=Math.round(pos[i*3]*800)+','+Math.round(pos[i*3+1]*800)+','+Math.round(pos[i*3+2]*800);
     if(!map.has(key))map.set(key,map.size);m.weld[i]=map.get(key)}m.acc=new Float32Array(map.size*3)}
   const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);
@@ -222,6 +228,14 @@ const shF=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,shF);gl.frame
 const LM=(()=>{const f=norm([-.45,.75,.65]),r=norm(cross([0,1,0],f)),u=cross(f,r),c=[0,3.2,0],e=add(c,mul(f,10));
  const v=[r[0],u[0],f[0],0,r[1],u[1],f[1],0,r[2],u[2],f[2],0,-dot(r,e),-dot(u,e),-dot(f,e),1];
  return mm([1/4.8,0,0,0,0,1/4.8,0,0,0,0,-2/19,0,0,0,-21/19,1],v)})();
+/* ---------- global heat map: squares of 0.14 units in rest coordinates ---------- */
+let heatOn=false;const heatId=c=>c.map(v=>Math.floor(v/.14)).join('_');
+const heatTex=gl.createTexture();gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_3D,heatTex);gl.texStorage3D(gl.TEXTURE_3D,1,gl.R8,32,56,16);
+gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.activeTexture(gl.TEXTURE0);
+function heatUpload(map){const data=new Uint8Array(32*56*16);let max=0;for(const k in map)max=Math.max(max,map[k]);
+ for(const k in map){const[x,y,z]=k.split('_').map(Number),i=x+16,j=y,l=z+8;if(i>=0&&i<32&&j>=0&&j<56&&l>=0&&l<16&&map[k]>0)data[i+32*(j+56*l)]=Math.max(1,Math.round(255*map[k]/max))}
+ gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_3D,heatTex);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.texSubImage3D(gl.TEXTURE_3D,0,0,0,0,32,56,16,gl.RED,gl.UNSIGNED_BYTE,data);
+ gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);gl.activeTexture(gl.TEXTURE0)}
 /* ---------- camera: orbit on a "rope" around the character ---------- */
 const HOME=[0,3.55,0],TAN=.3;
 const cam={yaw:0,tyaw:0,pitch:.14,zoom:1,off:[0,0,0],shake:0};let C={};
@@ -308,9 +322,7 @@ function creak(on,isCloth){
  const g=ac.createGain();g.gain.value=0;const am=ac.createGain();am.gain.value=.5;const o=ac.createOscillator();o.type='square';o.frequency.value=30;const og=ac.createGain();og.gain.value=.5;o.connect(og);og.connect(am.gain);
  src.connect(f);f.connect(am);am.connect(g);g.connect(master);src.start();o.start();stretchNode={src,o,f,g,isCloth}}
 /* ---------- actions ---------- */
-let count=0;const WORDS={head:['Ай!','Ой!','Ой-ой!','Эй!','Ау!'],torso:['Ох!','Уф…','Ой!','Ах!'],side:['Иии!','Ай!','Ой-ой!','Эй!'],arm:['Ай!','Уй!','Ау!','Эй!'],leg:['Уй!','Ой!','Ах!','Ай!']};
-let lastWord='';
-function say(zone,x,y,power){let w;do w=WORDS[zone][Math.random()*WORDS[zone].length|0];while(w===lastWord);lastWord=w;popup(w,x,y)}
+let count=0;
 function popup(txt,x,y,force){if(window.phraseBusy&&phraseBusy())return;const old=document.querySelector('.pop');if(old){if(!force)return;old.remove()}const e=document.createElement('div');e.className='pop';e.textContent=txt;e.style.left=clamp(x+rnd(-20,20),60,innerWidth-60)+'px';e.style.top=(y-30)+'px';e.style.setProperty('--r',rnd(-14,14)+'deg');document.body.appendChild(e);setTimeout(()=>e.remove(),800)}
 function bump(){if(window.frozen||!(stamp.ok&&human(stamp.t,stamp.x,stamp.y)))return false;if(window.onPoint)window.onPoint();else $('n').textContent=++count;return true}
 /* the heart on the right stocking, in rest coordinates */
@@ -325,25 +337,25 @@ function zoneOf(name,c){
  if(/^(arm|shoulder)_/.test(name))return'belly_arms';
  if(/^(leg|stocking|sole)_/.test(name))return'legs';
  return null}
-function score(m,c,x,y,p,n){if(!bump())return;if(window.onReward)window.onReward(onHeart(m.name,c),x,y,p,n);if(window.onPhrase)window.onPhrase(zoneOf(m.name,c),x,y)}
+function score(m,c,x,y,p,n,kind){if(!bump())return;if(window.onDaily)onDaily(kind,1);if(window.onHeat)window.onHeat(c);if(window.onReward)window.onReward(onHeart(m.name,c),x,y,p,n);if(window.onPhrase)window.onPhrase(zoneOf(m.name,c),x,y)}
 const now=()=>performance.now()/1000;
 function slap(x,y){const h=pick(x,y);if(!h)return false;
  if(h.zone!=='deco'&&window.wake)wake();
  if(h.zone==='deco'){burst(h.p,h.n,10,.6);if(!muted)tone(ac.currentTime,'triangle',rnd(900,1500),600,.25,.2);return true}
  const c=restPoint(h),g=h.m.group,D=deform(sameGroup(g),c,h.zone==='head'?.55:.46);
  D.off=mul(h.n,-.035);D.vel=mul(h.n,-3.4);redden(g,c,.36,.55,now());
- burst(h.p,h.n,22,1);cam.shake=.09/Math.sqrt(cam.zoom);slapSound();say(h.zone,x,y,1);score(h.m,c,x,y,h.p,h.n);buzz(25);return true}
+ burst(h.p,h.n,22,1);cam.shake=.09/Math.sqrt(cam.zoom);slapSound();score(h.m,c,x,y,h.p,h.n,'slap');buzz(25);return true}
 function grab(x,y){const h=pick(x,y);if(!h||h.zone==='deco')return null;if(window.wake)wake();
  const c=restPoint(h),g=h.m.group,cloth=h.m.knit===1,up=window.stretchLevel?stretchLevel():0,D=deform(cloth?[h.m]:sameGroup(g),c,(cloth?.5:.47)*(1+.01*up));D.n=h.n;
  D.held=true;D.k=cloth?230:300;D.c=cloth?9:13;D.tgt=mul(h.n,.09);
- redden(g,c,.25,.4,now());burst(h.p,h.n,6,.45);say(h.zone,x,y,.6);creak(true,cloth);buzz(15);score(h.m,c,x,y,h.p,h.n);
+ redden(g,c,.25,.4,now());burst(h.p,h.n,6,.45);creak(true,cloth);buzz(15);score(h.m,c,x,y,h.p,h.n,'pinch');
  return{D,c,g,cloth,zone:h.zone,p:h.p,n:h.n,max:(cloth?1.65:1.28)*(1+.05*up),yelled:false,x,y,lx:x,ly:y}}
 function drag(G,x,y){const{d}=ray(x,y),o=C.eye,t=dot(sub(G.p,o),C.f)/dot(d,C.f);let v=sub(add(o,mul(d,t)),G.p);const L=len(v),s=G.max*Math.tanh(L/G.max);
  v=L>1e-4?mul(v,s/L):[0,0,0];G.D.tgt=add(add(v,mul(G.n,.09)),mul(C.f,s*.18));G.stretch=s/G.max;
  if(stretchNode){const speed=Math.hypot(x-G.lx,y-G.ly);const t_=ac.currentTime;stretchNode.g.gain.setTargetAtTime(Math.min(1.2,speed*.09)*(G.cloth?.8:1),t_,.015);stretchNode.g.gain.setTargetAtTime(0,t_+.07,.05);
   stretchNode.f.frequency.setTargetAtTime((G.cloth?1800:500)+G.stretch*1600,t_,.03);stretchNode.o.frequency.setTargetAtTime((G.cloth?60:18)+G.stretch*55,t_,.03)}
  G.lx=x;G.ly=y;
- if(G.stretch>.6&&!G.yelled){G.yelled=true;say(G.zone,x,y,1.3);redden(G.g,G.c,.34,.4,now());if(G.cloth&&!muted)noise(ac.currentTime,'bandpass',2600,3,.5,.35)}}
+ if(G.stretch>.6&&!G.yelled){G.yelled=true;redden(G.g,G.c,.34,.4,now());if(G.cloth&&!muted)noise(ac.currentTime,'bandpass',2600,3,.5,.35)}}
 function twang(s){if(muted)return;const t=ac.currentTime;
  noise(t,'highpass',2400,.7,.9*s,.05);tone(t,'sine',190,50,.7*s,.16);
  const o=ac.createOscillator(),g=ac.createGain(),l=ac.createOscillator(),lg=ac.createGain();o.type='triangle';const f=rnd(230,330);
@@ -354,7 +366,7 @@ function twang(s){if(muted)return;const t=ac.currentTime;
 function release(G){if(window.comboKeep)comboKeep();const D=G.D;D.held=false;creak(false);const s=G.stretch||0;redden(G.g,G.c,.28,s*.45,now());
  D.k=420;D.c=6.5;D.vel=mul(D.off,-7);
  if(s>.2){twang(Math.min(1,.35+s));cam.shake=.07*s;
-  setTimeout(()=>{burst(G.p,G.n,16,.9);if(s>.6)say(G.zone,G.x,G.y,1)},80)}}
+  setTimeout(()=>{burst(G.p,G.n,16,.9)},80)}}
 /* ---------- anti auto-clicker (only scoring is affected) ---------- */
 let stamp={t:0,x:0,y:0,ok:true},hits=[],blockUntil=0,warnTimer;
 function warn(){$('warn').style.opacity=1;clearTimeout(warnTimer);warnTimer=setTimeout(()=>$('warn').style.opacity=0,2500)}
@@ -375,8 +387,6 @@ let tool='palm';const ptr=new Map();let gesture=null,grabbed=null,pinch=null;
 function stopInput(){if(grabbed){grabbed.D.held=false;grabbed=null}creak(false);gesture=null;pinch=null;ptr.clear();hits=[]}
 function setTool(t){tool=t;$('palm').classList.toggle('on',t==='palm');$('fing').classList.toggle('on',t==='fing')}
 $('palm').onclick=()=>setTool('palm');$('fing').onclick=()=>setTool('fing');
-$('rl').onclick=()=>cam.tyaw-=Math.PI/6;$('rr').onclick=()=>cam.tyaw+=Math.PI/6;
-$('reset').onclick=()=>{cam.zoom=1;cam.pitch=.14;cam.off=[0,0,0];cam.tyaw=Math.round(cam.yaw/(2*Math.PI))*2*Math.PI};
 function shift(dx,dy){const o=add(add(cam.off,mul(C.r,dx)),mul(C.u,dy));cam.off=[clamp(o[0],-3,3),clamp(o[1],-3,3.6),clamp(o[2],-3,3)]}
 function zoomAt(z,x,y){const nz=clamp(z,.45,5),before=C.span/innerHeight,after=before*cam.zoom/nz;
  shift((x-innerWidth/2)*(before-after),-(y-innerHeight/2)*(before-after));cam.zoom=nz;C.span=after*innerHeight}
@@ -413,7 +423,7 @@ const FLY=[[0,-2.2,3.6,-.2,1],[1,2.2,2.9,-.2,1],[0,2.6,5.9,-1.6,.8],[1,-2.8,5.5,
 const headM=new Float32Array(I4);
 function drawTurned(m,loc){const a=m.name==='head'?window.headTurn||0:0;if(!a)return drawMesh(m);
  headM[0]=headM[10]=Math.cos(a);headM[2]=-Math.sin(a);headM[8]=Math.sin(a);gl.uniformMatrix4fv(loc,false,headM);drawMesh(m);gl.uniformMatrix4fv(loc,false,I4)}
-function drawMesh(m,P){gl.bindVertexArray(m.vao);if(!m.heat)gl.vertexAttrib1f(3,0);gl.drawElements(gl.TRIANGLES,m.idx.length,gl.UNSIGNED_SHORT,0)}
+function drawMesh(m,P){gl.bindVertexArray(m.vao);if(!m.heat){gl.vertexAttrib1f(3,0);gl.vertexAttrib3f(4,999,999,999)}gl.drawElements(gl.TRIANGLES,m.idx.length,gl.UNSIGNED_SHORT,0)}
 function tex(unit,t){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,t)}
 function material(m){gl.uniform1i(main.u('hasT'),m.T?1:0);gl.uniform1i(main.u('hasE'),m.E?1:0);if(m.T)tex(0,m.T);if(m.E)tex(1,m.E);
  gl.uniform3fv(main.u('color'),m.color);gl.uniform3fv(main.u('emis'),m.emis);gl.uniform1f(main.u('rough'),m.rough);gl.uniform1f(main.u('metal'),m.metal);gl.uniform1f(main.u('knit'),m.knit);gl.uniform1f(main.u('glow'),m.name==='stocking_R'?window.heartGlow||0:0)}
@@ -424,7 +434,7 @@ function render(t,np){
  for(const m of meshes)drawTurned(m,depth.u('M'));
  gl.bindFramebuffer(gl.FRAMEBUFFER,msaa.f);gl.viewport(0,0,W,H);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  gl.useProgram(main.p);gl.uniformMatrix4fv(main.u('VP'),false,C.VP);gl.uniformMatrix4fv(main.u('L'),false,LM);gl.uniformMatrix4fv(main.u('M'),false,I4);
- gl.uniform1i(main.u('T'),0);gl.uniform1i(main.u('E'),1);gl.uniform1i(main.u('S'),2);tex(2,shTex);gl.uniform3fv(main.u('eye'),C.eye);gl.uniform3fv(main.u('right'),C.r);gl.uniform1f(main.u('back'),.55*(1-Math.cos(cam.yaw))/2);
+ gl.uniform1i(main.u('T'),0);gl.uniform1i(main.u('E'),1);gl.uniform1i(main.u('S'),2);gl.uniform1i(main.u('H3'),3);gl.uniform1f(main.u('heatMode'),heatOn?1:0);tex(2,shTex);gl.uniform3fv(main.u('eye'),C.eye);gl.uniform3fv(main.u('right'),C.r);gl.uniform1f(main.u('back'),.55*(1-Math.cos(cam.yaw))/2);
  for(const m of meshes){material(m);drawTurned(m,main.u('M'))}
  for(const[m,M]of flyers){material(m);gl.uniformMatrix4fv(main.u('M'),false,M);drawMesh(m)}
  drawWorld(t);
@@ -467,6 +477,7 @@ input:focus{border-color:#ffd21f;box-shadow:0 0 12px #ffb30088}
 #list{list-style:none;margin-top:10px}
 #list li{display:flex;gap:8px;padding:9px 10px;border-radius:10px;background:#ffffff0d;margin-top:4px}
 #list li span:nth-child(2){flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list li span.who{display:flex;gap:8px}#list li .who b{overflow:hidden;text-overflow:ellipsis}#list li .who i{font-style:normal;flex:none}
 #list li.me{background:linear-gradient(90deg,#ffd21f,#ff8a12);color:#2a0c52}
 #upd{margin-top:8px;text-align:center;font-weight:600;font-size:12px;color:#d9c3ff}
 #best{display:block;font-size:11px;color:#d9c3ff}
@@ -546,8 +557,8 @@ function human(e){const t=((e.code||'')+' '+e.message).toLowerCase();
  if(e.status===429)return'Слишком много попыток. Подождите пару минут.';
  return'Ошибка: '+e.message}
 /* ---------- session ---------- */
-function ui(){$('accBtn').textContent=S?'👤 '+S.nickname:'👤 Войти';label();if(window.onAccount)onAccount()}
-const show=id=>{for(const o of['auth','acc','lb','shop','set','cur'])if($(o))$(o).classList.toggle('show',o===id)};
+function ui(){$('accBtn').textContent=S?'👤 '+S.nickname:'👤 Войти';label();if(window.onAccount)onAccount();if(window.onAccountGoal)onAccountGoal()}
+const show=id=>{for(const o of['auth','acc','lb','shop','set','cur','menu','daily'])if($(o))$(o).classList.toggle('show',o===id)};
 function expired(){writeP();S=null;P=null;store();ui();show('auth');$('msg').textContent='Сессия истекла, войдите снова.'}
 function enter(session){S=session;P=readP(S.user_id);budget=120;store();ui();show(null);save().catch(()=>{})}
 function asGuest(){S=null;P=null;ui()}
@@ -598,20 +609,20 @@ async function saveCombo(keepalive){const p=P;if(!S||!p||!p.known||comboBusy||p.
 setInterval(()=>{saveCombo().catch(()=>{})},8000);
 const flushCombo=()=>{if(S&&Date.now()<S.expires_at)saveCombo(true).catch(()=>{})};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushCombo()});addEventListener('pagehide',flushCombo);
-window.net={get user(){return S},authed};
+window.net={get user(){return S},authed,http};
 /* ---------- leaderboard: by score or by best combo ---------- */
 let top='score';
 function renderTop(){const list=$('list');list.textContent='';
  $('tabScore').className=top==='score'?'go':'';$('tabCombo').className=top==='combo'?'go':'';
  $('mine').textContent=top==='combo'?'Ваш рекорд комбо: '+myCombo():'';
  if(!rows)return;const field=top==='score'?'score':'max_combo';
- rows.forEach((r,i)=>{const li=el('li',S&&r.user_id===S.user_id?'me':'');li.append(el('span','',['🥇','🥈','🥉'][i]||i+1+'.'),el('span','',r.nickname||'Без имени'),el('span','',(top==='combo'?'×':'')+r[field]));list.appendChild(li)});
+ rows.forEach((r,i)=>{const li=el('li',S&&r.user_id===S.user_id?'me':'');const who=el('span','who');who.append(el('b','',r.nickname||'Без имени'));if(r.streak>0)who.append(el('i','','🔥 '+r.streak));li.append(el('span','',['🥇','🥈','🥉'][i]||i+1+'.'),who,el('span','',(top==='combo'?'×':'')+r[field]));list.appendChild(li)});
  if(!rows.length)list.appendChild(el('li','','Пока пусто. Будьте первым!'))}
 async function loadTop(){
  if(loadingTop)return;loadingTop=true;const which=top;nextLoad=Date.now()+PERIOD;$('lbRefresh').disabled=true;$('lbMsg').textContent=rows?'':'Загрузка…';
  try{await save().catch(()=>{});await saveCombo().catch(()=>{});
   /* user_id is read only to highlight your own row */
-  const q='/rest/v1/leaderboard?select=user_id,nickname,score,max_combo,updated_at&limit=50&'+(which==='score'?'order=score.desc':'max_combo=gt.0&order=max_combo.desc');
+  const q='/rest/v1/leaderboard?select=user_id,nickname,score,max_combo,streak,updated_at&limit=50&'+(which==='score'?'order=score.desc':'max_combo=gt.0&order=max_combo.desc');
   const got=S?await authed(q):await http(q);if(which===top){rows=got;lastLoad=Date.now();$('lbMsg').textContent='';renderTop()}}
  catch(e){$('lbMsg').textContent='Не удалось обновить таблицу. '+human(e)}
  finally{loadingTop=false;$('lbRefresh').disabled=false;if(which!==top)loadTop()}}
@@ -651,6 +662,17 @@ $('lbRefresh').onclick=loadTop;
  catch(e){if(S){if(e.status===401||e.status===403){expired()}else popup('Нет связи: сохраню позже',innerWidth/2,innerHeight/2)}}})();
 })();
 </script>
+<style>
+.task{margin-top:10px;padding:10px;border-radius:14px;background:linear-gradient(135deg,#4a1a86,#2e0d5c);border:2px solid #a63cff;line-height:1.35}
+.task b{color:#ffd21f}.task small{display:block;text-align:right;font-weight:700;font-size:12px;color:#e3d2ff}
+.task .track{height:9px;margin-top:6px;border-radius:5px;background:#ffffff1f;overflow:hidden}.task .track i{display:block;height:100%;background:linear-gradient(90deg,#ffd21f,#ff5fb0)}
+.box .task button{min-height:46px;margin-top:6px}
+</style>
+<div class="ov" id="daily"><div class="box">
+ <div class="head"><h2>📅 Задания</h2><button id="dailyClose">✕</button></div>
+ <div class="msg" id="dailyHead" style="color:#fff"></div><div class="msg" id="dailyNote" style="color:#d9c3ff;font-size:12px"></div>
+ <div id="tasks"></div>
+</div></div>
 <style>
 #left{top:calc(122px + env(safe-area-inset-top))}
 #coins{display:block;font-size:15px;color:#ffe45c;margin-top:2px}
@@ -699,18 +721,18 @@ const clean=u=>{u=u||{};const old={slap:'juicy',heart:'crit',x2score:'double'},o
 const zero=()=>clean();
 /* base + delta = coins, upgrades include "bought" = levels not yet on the server, frac = hundredths of a coin */
 function read(k){let v=null;try{v=JSON.parse(localStorage.getItem(k))}catch(_){}
- v=v||{};return{key:k,base:+v.base||0,delta:+v.delta||0,frac:+v.frac||0,upgrades:clean(v.upgrades),bought:clean(v.bought),dirty:!!v.dirty,flight:v.flight||null,seen:0}}
+ v=v||{};return{key:k,base:+v.base||0,delta:+v.delta||0,frac:+v.frac||0,upgrades:clean(v.upgrades),bought:clean(v.bought),dirty:!!v.dirty,flight:v.flight||null,seen:0,daily:v.daily||null,streak:+v.streak||0,day:v.day||null,lbStreak:null}}
 let G=read(GUEST),P=G,uid=null,busy=null,timer=0;
 const write=(p=P)=>{try{localStorage.setItem(p.key,JSON.stringify(p))}catch(_){}};
 const coins=()=>Math.max(0,P.base+P.delta),lvl=id=>P.upgrades[id];
 window.stretchLevel=()=>lvl('stretch');window.scoreMult=()=>1+lvl('x2score');
 /* ---------- sync with public.profiles ---------- */
-const COLS='/rest/v1/profiles?select=coins,upgrades,daily,updated_at&user_id=eq.';
+const COLS='/rest/v1/profiles?select=coins,upgrades,daily,streak,last_streak_date,updated_at&user_id=eq.';
 function applied(p,f){p.delta-=f.sent;for(const k in p.bought)p.bought[k]=Math.max(0,p.bought[k]-((f.bought||{})[k]||0))}
 function upsert(p,keepalive){
  const f={stamp:new Date().toISOString(),sent:p.delta,bought:{...p.bought}},value=Math.max(0,p.base+p.delta);p.flight=f;p.dirty=false;write(p);
  return net.authed('/rest/v1/profiles',{method:'POST',keepalive,prefer:'resolution=merge-duplicates,return=minimal',
-   body:{user_id:uid,coins:value,upgrades:p.upgrades,updated_at:f.stamp}})
+   body:{user_id:uid,coins:value,upgrades:p.upgrades,updated_at:f.stamp,...(p.daily&&{daily:p.daily}),...(p.day&&{streak:p.streak,last_streak_date:p.day})}})
   .then(()=>{applied(p,f);p.base=value;p.flight=null;write(p)},e=>{p.dirty=true;if(e.status)p.flight=null;write(p);throw e})}
 async function sync(){
  const p=P,id=uid;if(!id)return;
@@ -721,17 +743,70 @@ async function sync(){
   if(G.delta>0||Object.values(G.upgrades).some(Boolean)){ /* brand new profile takes over guest progress, once */
    p.delta+=G.delta;for(const k in G.upgrades){p.bought[k]=Math.max(p.bought[k],G.upgrades[k]);p.upgrades[k]=Math.max(p.upgrades[k],G.upgrades[k])}
    G.base=G.delta=0;G.upgrades=zero();write(G)}}
+ /* streak: take whichever of server / not-yet-sent local is newer */
+ if(row&&row.last_streak_date&&!(p.day>row.last_streak_date)){p.day=row.last_streak_date;p.streak=row.streak||0}
+ else if(!row&&!p.day){p.day=G.day;p.streak=G.streak}
+ tickStreak(p);
+ mergeDaily(p,row?row.daily:G.daily);
  p.seen=Date.now();write(p);draw();
  if(p.dirty||p.delta)await upsert(p);
- draw()}
+ draw();pushStreak(p).catch(()=>{})}
 function save(){if(!uid)return Promise.resolve();if(!busy){const run=sync().catch(e=>{draw();throw e}).finally(()=>{if(busy===run)busy=null});busy=run}return busy}
+/* run a server call that changes coins without racing our own profile sync, then re-read the balance */
+window.withProfile=async fn=>{await save();while(busy)await busy.catch(()=>{});const run=Promise.resolve().then(fn);busy=run;try{await run}finally{if(busy===run)busy=null}await save()};
 function changed(){P.dirty=true;write();draw();if(uid&&!timer)timer=setTimeout(()=>{timer=0;save().catch(()=>{})},2500)}
 function flush(){const p=P;if(!uid||busy||p.flight||!(p.dirty||p.delta)||navigator.onLine===false||Date.now()-p.seen>60000)return;
  busy=upsert(p,true).catch(()=>{}).finally(()=>busy=null)}
-window.onAccount=()=>{const id=window.net&&net.user?net.user.user_id:null;if(id===uid)return draw();
- write();uid=id;busy=null;P=id?read(keyOf(id)):(G=read(GUEST));draw();save().catch(()=>{})};
+window.onAccount=()=>{const id=window.net&&net.user?net.user.user_id:null;if(id===uid){if(!id)setTimeout(()=>newDay(),0);return draw()}
+ write();uid=id;busy=null;P=id?read(keyOf(id)):(G=read(GUEST));draw();if(id)save().catch(()=>{});else setTimeout(()=>newDay(),0)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();else save().catch(()=>{})});addEventListener('pagehide',flush);addEventListener('online',()=>save().catch(()=>{}));
 setInterval(()=>{if(uid&&(P.dirty||P.delta||!P.seen))save().catch(()=>{})},8000);
+/* ---------- Moscow days ---------- */
+const mskDay=(back=0)=>new Date(Date.now()+3*3600e3-back*864e5).toISOString().slice(0,10);
+function tickStreak(p){const today=mskDay();if(p.day===today)return;p.streak=p.day===mskDay(1)?p.streak+1:1;p.day=today;p.dirty=true}
+window.myStreak=()=>P.streak;
+async function pushStreak(p){if(!uid||P!==p||p.lbStreak===p.streak)return;
+ const r=await net.authed('/rest/v1/leaderboard?user_id=eq.'+uid,{method:'PATCH',prefer:'return=representation',body:{streak:p.streak}});if(r.length)p.lbStreak=p.streak}
+/* ---------- daily tasks ---------- */
+const TASKS={slap:['Ударить персонажа 1000 раз',1000],pinch:['Ущипнуть персонажа 500 раз',500],heart:['Попасть по светящемуся сердечку 150 раз',150],
+ combo:['Сделать комбо 250 ударов',250],buy:['Купить вещь в магазине',1],phrases:['Добиться 500 фраз',500]};
+const REWARD=5000;
+const today=d=>d&&d.date===mskDay()&&Array.isArray(d.tasks)&&d.tasks.some(t=>TASKS[t.id]);
+function newDaily(){const ids=Object.keys(TASKS),a=ids.splice(Math.random()*ids.length|0,1)[0],b=ids[Math.random()*ids.length|0];
+ return{date:mskDay(),tasks:[a,b].map(id=>({id,target:TASKS[id][1],progress:0,claimed:false}))}}
+/* the server's choice of tasks wins; progress and "claimed" are never lost */
+function mergeDaily(p,srv){
+ if(today(srv)){const mine=today(p.daily)?p.daily.tasks:[];
+  p.daily={date:srv.date,tasks:srv.tasks.filter(t=>TASKS[t.id]).map(t=>{const m=mine.find(x=>x.id===t.id)||{};
+    if((m.progress||0)>t.progress||(m.claimed&&!t.claimed))p.dirty=true;
+    return{id:t.id,target:TASKS[t.id][1],progress:Math.max(t.progress||0,m.progress||0),claimed:!!(t.claimed||m.claimed)}})}}
+ else{if(!today(p.daily))p.daily=newDaily();p.dirty=true}}
+window.onDaily=(id,n)=>{const d=P.daily;if(!today(d))return;const t=d.tasks.find(x=>x.id===id);if(!t)return;t.target=TASKS[id][1];t.progress=+t.progress||0;
+ const v=Math.min(t.target,id==='combo'||id==='buy'?Math.max(t.progress,n):t.progress+n);if(v===t.progress)return;
+ t.progress=v;changed();if(v>=t.target&&!t.claimed&&window.toast)toast('✅ Задание выполнено! Заберите 5 000 монет в меню');drawDaily()};
+let claiming=false;
+/* an account re-reads the profile first, so two phones can't both collect the same reward */
+async function claim(id){if(claiming)return;claiming=true;
+ try{if(uid)await window.withProfile(()=>take(id));else take(id);save().catch(()=>{})}
+ catch(_){window.toast('Нет связи с сервером, заберите чуть позже')}finally{claiming=false;drawDaily()}}
+function take(id){const d=P.daily;if(!today(d))return;const t=d.tasks.find(x=>x.id===id);if(!t||t.claimed||!(t.progress>=TASKS[id][1]))return;
+ t.claimed=true;P.delta+=REWARD;changed();audio();chime([784,988,1319]);buzz(60)}
+const taskEls=[0,1].map(()=>{const d=document.createElement('div');d.className='task';d.innerHTML='<b></b><div class="track"><i></i></div><small></small><button></button>';$('tasks').appendChild(d);
+ d.querySelector('button').onclick=()=>claim(d.dataset.id);return d});
+function drawDaily(){if(!$('daily').classList.contains('show'))return;
+ const d=P.daily,ok=today(d);
+ $('dailyHead').textContent=mskDay().split('-').reverse().join('.')+' (МСК)'+(P.streak?' · 🔥 '+P.streak:'');
+ $('dailyNote').textContent=!ok?'Загружаю задания… нужен интернет':uid?'Новые задания в 00:00 по Москве':'Войдите, чтобы сохранить прогресс';
+ taskEls.forEach((e,i)=>{const t=ok&&d.tasks[i];e.hidden=!t;if(!t)return;e.dataset.id=t.id;const q=s=>e.querySelector(s),ready=t.progress>=t.target&&!t.claimed;
+  q('b').textContent=TASKS[t.id][0];q('i').style.width=100*t.progress/t.target+'%';q('small').textContent=num(t.progress)+' / '+num(t.target);
+  const b=q('button');b.disabled=!ready;b.className=ready?'go':'';b.textContent=t.claimed?'✓ Получено':'Забрать 5 000'})}
+/* at start and when the Moscow day changes */
+function newDay(){if(uid){if(P.day!==mskDay()||!today(P.daily))save().catch(()=>{})}
+ else if(P.day!==mskDay()||!today(P.daily)){tickStreak(P);mergeDaily(P,null);write()}drawDaily()}
+setInterval(newDay,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)newDay()});
+const dailyBtn=document.createElement('button');dailyBtn.id='dailyBtn';dailyBtn.hidden=true;document.body.appendChild(dailyBtn);
+dailyBtn.onclick=()=>{for(const o of['auth','acc','lb','shop','set','cur','menu'])$(o)&&$(o).classList.remove('show');$('daily').classList.add('show');newDay();drawDaily()};
+$('dailyClose').onclick=()=>$('daily').classList.remove('show');
 /* ---------- the pink heart: 20 s wait, then it glows ---------- */
 const WAIT=20,AT=[.567,2.07,.37];
 const heart={on:false,left:WAIT};window.heart=heart;window.heartGlow=0;
@@ -748,35 +823,35 @@ setInterval(()=>{const t=performance.now(),dt=Math.min(.25,(t-prev)/1000);prev=t
 let streak=0,until=0,windowMs=1300;
 window.comboKeep=()=>{if(streak)until=performance.now()+windowMs};
 window.onReward=(onHeart,x,y,p,n)=>{
- const t=performance.now();windowMs=1300+100*lvl('combo');streak=t<until?streak+1:1;until=t+windowMs;if(window.onCombo)onCombo(streak);
+ const t=performance.now();windowMs=1300+100*lvl('combo');streak=t<until?streak+1:1;until=t+windowMs;if(window.onCombo)onCombo(streak);onDaily('combo',streak);
  const bonus=onHeart&&heart.on;
  P.frac+=(100+lvl('slap'))*(bonus?2:1);const gain=Math.floor(P.frac/100);P.frac-=gain*100;P.delta+=gain;changed();
- if(bonus){heart.on=false;heart.left=WAIT;window.heartGlow=0;chime([784,1047,1319,1568]);popup('X2! +'+gain+' 🪙',x,y-48,true);
+ if(bonus){onDaily('heart',1);heart.on=false;heart.left=WAIT;window.heartGlow=0;chime([784,1047,1319,1568]);popup('X2! +'+gain+' 🪙',x,y-48,true);
   for(let i=0;i<30;i++){const a=i/30*Math.PI*2;emit(add(p,mul(n,.2)),[Math.cos(a)*rnd(2,3.5),Math.sin(a)*rnd(2,3.5),rnd(-.3,1)],i%2?[1,.25,.65]:[1,.7,.9],rnd(.18,.34),rnd(.35,.7),3)}}};
 const bar=$('combo').querySelector('i');
 setInterval(()=>{if(window.frozen){until+=60;return}const left=until-performance.now();if(left<=0)streak=0;
  $('combo').classList.toggle('show',streak>1);if(streak>1){$('combo').firstChild.textContent='КОМБО '+streak;bar.style.transform='scaleX('+clamp(left/windowMs,0,1)+')'}},60);
 /* ---------- cursors (their panel is in another block) ---------- */
 window.coinCount=coins;window.cursorLevel=()=>lvl('cursor_level');
-window.buyCursor=(i,cost)=>{if(lvl('cursor_level')!==i||coins()<cost)return false;P.delta-=cost;P.upgrades.cursor_level=i+1;if(uid)P.bought.cursor_level++;changed();audio();chime([660,990,1320]);buzz(40);save().catch(()=>{});return true};
+window.buyCursor=(i,cost)=>{if(lvl('cursor_level')!==i||coins()<cost)return false;P.delta-=cost;P.upgrades.cursor_level=i+1;if(uid)P.bought.cursor_level++;changed();onDaily('buy',1);audio();chime([660,990,1320]);buzz(40);save().catch(()=>{});return true};
 /* passive coins are saved by the 8 s timer, to avoid a request every few seconds */
 window.passiveCoin=()=>{P.frac+=100+lvl('slap');const gain=Math.floor(P.frac/100);P.frac-=gain*100;P.delta+=gain;write();draw()};
 /* ---------- shop ---------- */
 const coinEl=document.createElement('span');coinEl.id='coins';$('cnt').appendChild(coinEl);
-const btn=document.createElement('button');btn.className='p';btn.textContent='🛒 Прокачка';$('left').appendChild(btn);
+const btn=document.createElement('button');btn.className='p';btn.id='shopBtn';btn.textContent='🛒 Прокачка';$('left').appendChild(btn);
 const rows=ITEMS.filter(it=>!it.hidden).map(it=>{const d=document.createElement('div');d.className='card';
  d.innerHTML='<div class="top">'+ICONS[it.id]+'<div class="info"><em></em><b></b><small></small></div></div><div class="track"><i></i></div><button></button>';
  $('items').appendChild(d);const q=s=>d.querySelector(s);q('b').textContent=it.name;const buy=q('button');
- buy.onclick=()=>{const l=lvl(it.id),cost=price(it,l);if(l>=it.max||coins()<cost)return;P.delta-=cost;P.upgrades[it.id]=l+1;if(uid)P.bought[it.id]++;changed();
+ buy.onclick=()=>{const l=lvl(it.id),cost=price(it,l);if(l>=it.max||coins()<cost)return;P.delta-=cost;P.upgrades[it.id]=l+1;if(uid)P.bought[it.id]++;changed();onDaily('buy',1);
   audio();chime([660,990,1320]);buzz(40);save().catch(()=>{})};
  return{it,buy,level:q('em'),desc:q('small'),fill:q('.track i')}});
-function draw(){const c=coins();coinEl.textContent='🪙 '+num(c);$('bal').textContent='🪙 '+num(c);$('n').classList.toggle('x2',!!lvl('x2score'));
+function draw(){drawDaily();const c=coins();coinEl.textContent='🪙 '+num(c);$('bal').textContent='🪙 '+num(c);$('n').classList.toggle('x2',!!lvl('x2score'));
  $('shopMsg').textContent=!uid?'Войдите, чтобы сохранить прогресс':P.dirty||P.delta?'Сохраняется…':P.seen?'✓ Сохранено в аккаунте':'Загрузка…';
  for(const{it,buy,level,desc,fill}of rows){const l=lvl(it.id),done=l>=it.max,cost=price(it,l);level.textContent=l+'/'+it.max;desc.textContent=it.desc(l);fill.style.width=100*l/it.max+'%';
   buy.textContent=done?'✓ МАКСИМУМ':'Купить · 🪙 '+num(cost);buy.disabled=done||c<cost;buy.className=buy.disabled?'':'go'}}
 const open_=v=>{if(v)for(const o of['auth','acc','lb','set','cur'])$(o)&&$(o).classList.remove('show');$('shop').classList.toggle('show',v);if(v){draw();save().catch(()=>{})}};
 btn.onclick=()=>open_(true);$('shopClose').onclick=()=>open_(false);
-window.onAccount();draw();
+window.onAccount();newDay();draw();
 })();
 </script>
 <style>
@@ -799,14 +874,14 @@ body.frozen .pop,body.frozen .say{display:none}
 <script>
 'use strict';
 (()=>{
-/* per zone: [0.01%, 1%, 5%, 20%] */
+/* per zone: [0.02%, 2%, 10%, 20%] */
 const PHRASES={
  face:[['чувствую себя девушкой аутсайдера','палиция памагити!'],['няя','стойяттт'],['я не луксмаксер','избитому не быть фембоем'],['хватит','харэ']],
  top:[['есть одно фото интересное в аэропорту'],['парикмахер что ли?'],['я и так лысый'],['хватит!']],
  belly_arms:[['я чо Емеля'],['я персонаж и не чувствую боли'],['где точилка Себастьян?'],['бегу бегу']],
  back:[['поздравляю, это анимация с шансом 0.0000001%'],['пониже','повыше'],['джингл беллс'],['пу-пу-пу']],
  legs:[['побрить ноги чоли'],['няяя'],['даттебайо'],['охае']]};
-const CHANCE=[.0001,.01,.05,.2],STYLE=['','pink','plate','thought'],PAUSE=5000,SHOW=2300;
+const CHANCE=[.0002,.02,.1,.2],STYLE=['','pink','plate','thought'],PAUSE=5000,SHOW=[0,2300,1300,1300];
 let active=false;
 /* rarest first, each category has its own roll */
 function roll(){for(let i=0;i<4;i++)if(Math.random()<CHANCE[i])return i;return -1}
@@ -817,25 +892,30 @@ window.showIdle=(text,x,y)=>{if(window.phraseBusy()||document.querySelector('.po
  const e=idleEl=document.createElement('div');e.className='say thought';e.textContent=text;document.body.appendChild(e);
  const half=e.offsetWidth/2+10,h=e.offsetHeight;e.style.left=clamp(x+60,half,innerWidth-half)+'px';e.style.top=clamp(y-30,96+h/2,innerHeight-150)+'px';
  requestAnimationFrame(()=>e.classList.add('in'));idleTimer=setTimeout(()=>{e.classList.remove('in');idleTimer=setTimeout(window.hideIdle,260)},3200);return true};
+let shown=null,shownTier=9,shownTimers=[];
 window.showPhrase=(zone,tier,x,y)=>{
- if(window.phraseBusy()||!PHRASES[zone]||tier<0)return;
- const list=PHRASES[zone][tier],text=list[Math.random()*list.length|0];active=true;
- document.querySelectorAll('.pop').forEach(e=>e.remove()); /* the phrase replaces the cry text */
- if(tier===0)return freeze(text);
- const e=document.createElement('div');e.className='say '+STYLE[tier];e.textContent=text;document.body.appendChild(e);
+ if(window.frozen||!PHRASES[zone]||tier<0)return false;
+ /* only the two rare kinds may push away what is on screen, and only something less rare */
+ if(active&&!(tier<=1&&tier<shownTier))return false;
+ shownTimers.forEach(clearTimeout);shownTimers=[];if(shown){shown.remove();shown=null}
+ const list=PHRASES[zone][tier],text=list[Math.random()*list.length|0];active=true;shownTier=tier;
+ document.querySelectorAll('.pop').forEach(e=>e.remove());
+ if(window.onDaily)onDaily('phrases',1);
+ if(tier===0){freeze(text);return true}
+ const e=shown=document.createElement('div');e.className='say '+STYLE[tier];e.textContent=text;document.body.appendChild(e);
  const half=e.offsetWidth/2+10,h=e.offsetHeight;
  e.style.left=clamp(x+40,half,innerWidth-half)+'px';e.style.top=clamp(y-70,96+h/2,innerHeight-150)+'px';
  requestAnimationFrame(()=>e.classList.add('in'));
  if(tier===1&&window.playVoice)playVoice(text);
- setTimeout(()=>e.classList.remove('in'),SHOW-250);setTimeout(()=>{e.remove();active=false},SHOW)};
-window.onPhrase=(zone,x,y)=>{if(zone&&!window.phraseBusy())window.showPhrase(zone,roll(),x,y)};
+ shownTimers=[setTimeout(()=>e.classList.remove('in'),SHOW[tier]-250),setTimeout(()=>{e.remove();shown=null;active=false;shownTier=9},SHOW[tier])];return true};
+window.onPhrase=(zone,x,y)=>{if(zone&&!window.frozen)window.showPhrase(zone,roll(),x,y)};
 function freeze(text){
  const box=$('freeze'),line=box.querySelector('span');window.frozen=true;stopInput();
- const locked=['side','left','bar','auth','acc','lb','shop','set','cur'].map($);locked.forEach(e=>e&&(e.inert=true));
+ const locked=['side','left','bar','auth','acc','lb','shop','set','cur','menu','daily'].map($);locked.forEach(e=>e&&(e.inert=true));
  if(document.activeElement)document.activeElement.blur();
  line.textContent=text;line.classList.remove('in');box.classList.add('show');document.body.classList.add('frozen');
  setTimeout(()=>{line.classList.add('in');if(window.playVoice)playVoice(text)},900);
- setTimeout(()=>{window.frozen=false;active=false;locked.forEach(e=>e&&(e.inert=false));box.classList.remove('show');document.body.classList.remove('frozen')},PAUSE)}
+ setTimeout(()=>{window.frozen=false;active=false;shownTier=9;locked.forEach(e=>e&&(e.inert=false));box.classList.remove('show');document.body.classList.remove('frozen')},PAUSE)}
 for(const t of['pointerdown','click','wheel','contextmenu','touchmove'])$('freeze').addEventListener(t,e=>{e.preventDefault();e.stopPropagation()},{passive:false});
 })();
 </script>
@@ -871,10 +951,13 @@ function paint(){if(!$('cur').classList.contains('show'))return;const l=level(),
 const open_=v=>{if(v)for(const o of['auth','acc','lb','shop','set'])$(o).classList.remove('show');$('cur').classList.toggle('show',v);paint()};
 btn.onclick=()=>open_(true);$('curClose').onclick=()=>open_(false);
 /* ---------- auto clicks: coins and score only, no combo, no phrases, not checked by anti-cheat ---------- */
-const SPOTS=[[-.4,6.0,.62],[.4,6.4,.62],[0,4.9,.4],[-.3,4.1,.4],[.35,4.4,.4],[-1.2,4.4,.33],[1.2,4.6,.33],[-.45,2.3,.33],[.5,1.9,.35]];
+function spot(){const body=meshes.filter(m=>m.group&&!m.name.startsWith('sole'));
+ for(let k=0;k<20;k++){const m=body[Math.random()*body.length|0],i=(Math.random()*m.n|0)*3,r=[m.rest[i],m.rest[i+1],m.rest[i+2]];
+  if(/^leg_/.test(m.name)&&r[1]<2.9)continue;return{rest:r,pos:[m.pos[i],m.pos[i+1],m.pos[i+2]]}}
+ return{rest:[0,4.4,.39],pos:[0,4.4,.39]}}
 function autoClick(tier){
  window.onPoint(true);window.passiveCoin();
- const p=SPOTS[Math.random()*SPOTS.length|0],[x,y]=project(p);
+ const at=spot(),p=at.pos,[x,y]=project(p);window.onHeat(at.rest);
  const e=document.createElement('div');e.className='tap';e.textContent='👆';e.style.left=x+'px';e.style.top=y+'px';e.style.setProperty('--c',CUR[tier].c);document.body.appendChild(e);setTimeout(()=>e.remove(),560);
  for(let i=0;i<3;i++)emit(add(p,[0,0,.08]),[rnd(-.8,.8),rnd(-.2,1),rnd(.2,.8)],[1,.8,.4],rnd(.07,.14),.35,3);
  if(ac&&!muted)tone(ac.currentTime,'sine',rnd(420,520),260,.07,.07)}
@@ -899,8 +982,116 @@ setInterval(()=>{const now=performance.now(),dt=Math.min(.25,(now-prev)/1000);pr
 })();
 </script>
 <style>
-#eye small{display:block;font-size:8px;line-height:1;margin-top:-2px}
-body.noui #left,body.noui #combo,body.noui #side button:not(#eye){display:none}
+#side #gear,#side #heatBtn,#left{display:none}
+#menuBtn{width:auto!important;height:52px!important;padding:0 18px;font-size:18px!important}
+#combo{left:auto;right:10px;transform:none;top:calc(70px + env(safe-area-inset-top))}
+#toast{position:fixed;left:50%;top:34%;transform:translate(-50%,-50%);z-index:7;width:max-content;max-width:86vw;padding:12px 18px;text-align:center;line-height:1.35;font-size:16px;pointer-events:none;opacity:0;transition:opacity .3s}
+#toast.in{opacity:1}
+.box #menuList button{text-align:left;padding:0 16px}
+#goal{margin-top:10px;padding:10px;border-radius:12px;background:#ffffff0d;text-align:center;font-size:14px;line-height:1.35}
+#goal .track{height:8px;margin-top:6px;border-radius:4px;background:#ffffff22;overflow:hidden}
+#goal .track i{display:block;height:100%;width:0;background:linear-gradient(90deg,#39e66a,#ffd21f);transition:width .6s}
+#legend{display:none;justify-content:center;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:#d9c3ff}
+#legend i{display:block;width:90px;height:8px;border-radius:4px;background:linear-gradient(90deg,#12391d,#1fff4a)}
+</style>
+<div class="ov" id="menu"><div class="box">
+ <div class="head"><h2>☰ Меню</h2><button id="menuClose">✕</button></div>
+ <div id="menuList">
+  <button id="mAcc">👤 Профиль</button>
+  <button id="mDaily">📅 Ежедневные задания</button>
+  <button id="mLb">🏆 Лидеры: очки и комбо</button>
+  <button id="mShop">🛒 Прокачка</button>
+  <button id="mCur">🖱 Курсоры: пассивный доход</button>
+  <button id="mHeat">🗺 Тепловая карта: ВЫКЛ</button>
+  <div id="legend">мало <i></i> много ударов</div>
+  <div id="goal"><span id="goalText">🎯 Общая цель: загрузка…</span><div class="track"><i></i></div></div>
+  <button id="mSet">⚙️ Настройки: звук и вибрация</button>
+ </div>
+</div></div>
+<div class="p" id="toast"></div>
+<script>
+'use strict';
+(()=>{
+const KEY='5opka_b2_pending';
+let pend={cells:{},goal:0},sending=false,server=null,claimedFor=null,claiming=false,guestTold=false,toastTimer=0;
+try{const v=JSON.parse(localStorage.getItem(KEY));if(v)pend={cells:v.cells||{},goal:+v.goal||0}}catch(_){}
+const store=()=>{try{localStorage.setItem(KEY,JSON.stringify(pend))}catch(_){}};
+const num=x=>x.toLocaleString('ru-RU');
+/* logged in: with the token; guest: apikey header only */
+const call=(path,opt)=>net.user?net.authed(path,opt):net.http(path,opt);
+window.toast=toast;function toast(text){const t=$('toast');t.textContent=text;t.classList.add('in');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('in'),4500)}
+/* ---------- collecting ---------- */
+/* known = everything this session has seen: server rows merged with own hits */
+const known={...pend.cells};
+window.onHeat=c=>{const id=heatId(c);pend.cells[id]=(pend.cells[id]||0)+1;known[id]=(known[id]||0)+1;pend.goal++;store();paint();if(heatOn)show()};
+function merge(batch,goal){for(const b of batch)pend.cells[b.cell_id]=(pend.cells[b.cell_id]||0)+b.count;pend.goal+=goal;store()}
+/* ---------- sending in batches ---------- */
+async function send(keepalive){
+ if(sending||navigator.onLine===false)return;sending=true;
+ const ids=Object.keys(pend.cells).slice(0,500),batch=ids.map(id=>({cell_id:id,count:pend.cells[id]})),goal=Math.min(pend.goal,1000);
+ ids.forEach(id=>delete pend.cells[id]);pend.goal-=goal;store();
+ const post=(fn,body)=>call('/rest/v1/rpc/'+fn,{method:'POST',body,keepalive});
+ const jobs=[];
+ if(batch.length)jobs.push(post('increment_heatmap',{cells:batch}).catch(()=>merge(batch,0)));
+ if(goal)jobs.push(post('increment_global_goal',{amount:goal}).then(()=>{if(server)server.current+=goal},()=>merge([],goal)));
+ await Promise.all(jobs);sending=false;paint()}
+setInterval(()=>{send()},16000);
+const flush=()=>{store();send(true)};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();else loadGoal()});addEventListener('pagehide',flush);
+/* ---------- shared goal ---------- */
+function paint(){
+ if(!server){return}
+ const total=server.current+pend.goal,done=server.completed||total>=server.goal;
+ $('goalText').textContent=done?(net.user?'🏁 Общая цель выполнена: '+num(server.goal)+'!':'🏁 Цель выполнена! Войдите, чтобы получить 10 000 🪙'):`🎯 Шлёпнуть Нубика: ${num(total)} / ${num(server.goal)}`;
+ $('goal').querySelector('i').style.width=Math.min(100,100*total/server.goal)+'%'}
+let goalTimer=0,goalBusy=false;
+function nextGoal(ms){clearTimeout(goalTimer);goalTimer=setTimeout(loadGoal,ms)}
+async function loadGoal(){
+ if(goalBusy)return;goalBusy=true;let wait=20000;
+ try{const rows=await call('/rest/v1/global_goal?select=current_hits,goal_hits,completed&id=eq.1'),r=rows&&rows[0];
+  if(!r)throw new Error('пустой ответ');
+  server={current:+r.current_hits||0,goal:+r.goal_hits||100000,completed:!!r.completed};paint();if(server.completed)await reward()}
+ catch(e){wait=10000;const why=e.status?'ошибка '+e.status:e.message==='пустой ответ'?'сервер не отдал данные':'нет связи';
+  if(!server)$('goalText').textContent='🎯 Общая цель: '+why+', повторю через 10 с'}
+ finally{goalBusy=false;nextGoal(wait)}}
+async function reward(){
+ const u=net.user;
+ if(!u){if(!guestTold){guestTold=true;toast('Общая цель выполнена! Войдите в аккаунт, чтобы получить 10 000 монет')}return}
+ if(claimedFor===u.user_id||claiming)return;claiming=true;
+ try{await window.withProfile(async()=>{
+   let r=await net.authed('/rest/v1/rpc/claim_global_reward',{method:'POST',body:{}});
+   if(Array.isArray(r))r=r[0];if(r&&typeof r==='object')r=Object.values(r)[0];
+   claimedFor=u.user_id;if(Number(r)===10000){toast('Награда за общую цель: +10 000 монет!');buzz(80)}})}
+ catch(_){}finally{claiming=false}}
+window.onAccountGoal=()=>nextGoal(1500);
+/* ---------- heat map ---------- */
+const btn=document.createElement('button');btn.className='p';btn.id='heatBtn';btn.innerHTML='🗺<small>карта</small>';btn.title=btn.ariaLabel='Тепловая карта';$('side').appendChild(btn);
+function show(){heatUpload(known)}
+/* the API returns at most 1000 rows (or less) per request, so page until it runs out */
+async function loadCells(){let off=0;while(off<5000){
+  const r=await call('/rest/v1/heatmap?select=cell_id,hits&order=cell_id&limit=1000&offset='+off);if(!r.length)break;
+  for(const x of r)known[x.cell_id]=Math.max(known[x.cell_id]||0,+x.hits||0);off+=r.length}}
+let loading=null;
+function refresh(){if(!loading)loading=(async()=>{try{await send();await loadCells();if(heatOn){show();if(!Object.keys(known).length)toast('Карта пока пустая. Шлёпните первым!')}return true}
+  catch(_){return false}finally{loading=null}})();return loading}
+function setHeat(on){heatOn=on;btn.classList.toggle('on',on);$('legend').style.display=on?'flex':'none';$('mHeat').textContent='🗺 Тепловая карта: '+(on?'ВКЛ':'ВЫКЛ');$('mHeat').classList.toggle('go',on)}
+btn.onclick=async()=>{
+ if(heatOn)return setHeat(false);
+ setHeat(true);show();
+ if(!await refresh()&&heatOn)toast('Карта с сервера не загрузилась, показаны ваши удары. Повторю позже.')};
+setInterval(()=>{if(heatOn&&!document.hidden)refresh()},20000);
+/* ---------- menu ---------- */
+const menuBtn=document.createElement('button');menuBtn.className='p';menuBtn.id='menuBtn';menuBtn.textContent='☰ Меню';$('side').prepend(menuBtn);
+const openMenu=v=>{if(v)for(const o of['auth','acc','lb','shop','set','cur','daily'])$(o).classList.remove('show');$('menu').classList.toggle('show',v);
+ if(v){$('mAcc').textContent=(net.user?'👤 '+net.user.nickname:'👤 Войти в аккаунт')+(window.myStreak&&myStreak()?' · 🔥 '+myStreak():'');paint();loadGoal()}};
+menuBtn.onclick=()=>openMenu(true);$('menuClose').onclick=()=>openMenu(false);
+const press=(id,target)=>$(id).onclick=()=>{openMenu(false);$(target).click()};
+press('mAcc','accBtn');press('mLb','lbBtn');press('mShop','shopBtn');press('mCur','curBtn');press('mSet','gear');press('mDaily','dailyBtn');
+$('mHeat').onclick=()=>{btn.click();if(heatOn)openMenu(false)};
+loadGoal();
+})();
+</script>
+<style>
 #set h3{margin:14px 0 0;font-size:14px;color:#d9c3ff}
 #set .row button{flex:1}
 #set .row button.on{background:linear-gradient(#ffd21f,#ff8a12);color:#2a0c52}
@@ -991,9 +1182,7 @@ $('file').onchange=async e=>{const f=e.target.files[0],n=set.track;e.target.valu
 const mk=(id,html,title)=>{const b=document.createElement('button');b.className='p';b.id=id;b.innerHTML=html;b.title=b.ariaLabel=title;$('side').appendChild(b);return b};
 const open_=v=>{if(v)for(const o of['auth','acc','lb','shop','cur'])$(o)&&$(o).classList.remove('show');$('set').classList.toggle('show',v);if(v)paint()};
 mk('gear','⚙️','Настройки').onclick=()=>open_(true);$('setClose').onclick=()=>open_(false);
-const eye=mk('eye','','Скрыть UI');
-const eyeLabel=()=>{const h=document.body.classList.contains('noui');eye.innerHTML='👁<small>'+(h?'показать':'скрыть UI')+'</small>';eye.title=eye.ariaLabel=h?'Показать UI':'Скрыть UI'};
-eye.onclick=()=>{document.body.classList.toggle('noui');eyeLabel()};eyeLabel();paint();
+paint();
 })();
 </script>
 </body></html>
