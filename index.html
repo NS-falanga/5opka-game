@@ -339,12 +339,18 @@ function zoneOf(name,c){
  return null}
 function score(m,c,x,y,p,n,kind){if(!bump())return;if(window.onDaily)onDaily(kind,1);if(window.onHeat)window.onHeat(c);if(window.onReward)window.onReward(onHeart(m.name,c),x,y,p,n);if(window.onPhrase)window.onPhrase(zoneOf(m.name,c),x,y)}
 const now=()=>performance.now()/1000;
-function slap(x,y){const h=pick(x,y);if(!h)return false;
+function slap(x,y,space){const h=pick(x,y);if(!h||(space&&h.zone==='deco'))return false;
  if(h.zone!=='deco'&&window.wake)wake();
  if(h.zone==='deco'){burst(h.p,h.n,10,.6);if(!muted)tone(ac.currentTime,'triangle',rnd(900,1500),600,.25,.2);return true}
  const c=restPoint(h),g=h.m.group,D=deform(sameGroup(g),c,h.zone==='head'?.55:.46);
  D.off=mul(h.n,-.035);D.vel=mul(h.n,-3.4);redden(g,c,.36,.55,now());
- burst(h.p,h.n,22,1);cam.shake=.09/Math.sqrt(cam.zoom);slapSound();score(h.m,c,x,y,h.p,h.n,'slap');buzz(25);return true}
+ burst(h.p,h.n,22,1);cam.shake=.09/Math.sqrt(cam.zoom);slapSound();if(space)spaceScore(h.m,c,x,y);else score(h.m,c,x,y,h.p,h.n,'slap');buzz(25);return true}
+/* space: no click check; it can't collect the heart, which needs the mouse */
+function spaceScore(m,c,x,y){if(window.frozen||!human(stamp.t,undefined,undefined,spaceSeq))return;window.spaceCounted=true;if(window.onDaily)onDaily('slap',1);if(window.onHeat)onHeat(c);if(window.onSpace)onSpace();if(window.onPhrase)onPhrase(zoneOf(m.name,c),x,y)}
+function spaceHit(){const q=[[-1.4,1.5,0],[1.4,1.5,0],[-1,6.9,0],[1,6.9,0]].map(project),xs=q.map(p=>p[0]),ys=q.map(p=>p[1]);
+ for(let i=0;i<30;i++){const x=rnd(Math.max(0,Math.min(...xs)),Math.min(innerWidth,Math.max(...xs))),y=rnd(Math.max(0,Math.min(...ys)),Math.min(innerHeight,Math.max(...ys)));
+  if(slap(x,y,true))return true}
+ return false}
 function grab(x,y){const h=pick(x,y);if(!h||h.zone==='deco')return null;if(window.wake)wake();
  const c=restPoint(h),g=h.m.group,cloth=h.m.knit===1,up=window.stretchLevel?stretchLevel():0,D=deform(cloth?[h.m]:sameGroup(g),c,(cloth?.5:.47)*(1+.01*up));D.n=h.n;
  D.held=true;D.k=cloth?230:300;D.c=cloth?9:13;D.tgt=mul(h.n,.09);
@@ -368,23 +374,28 @@ function release(G){if(window.comboKeep)comboKeep();const D=G.D;D.held=false;cre
  if(s>.2){twang(Math.min(1,.35+s));cam.shake=.07*s;
   setTimeout(()=>{burst(G.p,G.n,16,.9)},80)}}
 /* ---------- anti auto-clicker (only scoring is affected) ---------- */
-let stamp={t:0,x:0,y:0,ok:true},hits=[],blockUntil=0,warnTimer;
+let stamp={t:0,x:0,y:0,ok:true},warnTimer;
 function warn(){$('warn').style.opacity=1;clearTimeout(warnTimer);warnTimer=setTimeout(()=>$('warn').style.opacity=0,2500)}
-function human(t,x,y){
- if(t<blockUntil){blockUntil=t+2000;warn();return false}   /* a pause is needed */
- const last=hits[hits.length-1];
- if(last&&t-last.t<55)return false;                       /* over ~18 per second */
- if(last&&t-last.t>2000)hits=[];
- hits.push({t,x,y});if(hits.length>16)hits.shift();
- const gaps=hits.slice(1).map((h,i)=>h.t-hits[i].t);
- const g9=gaps.slice(-9),robot=g9.length===9&&Math.max(...g9)-Math.min(...g9)<=3;
- let spot=false;if(hits.length===16){const mean=gaps.reduce((a,b)=>a+b)/gaps.length,sd=Math.sqrt(gaps.reduce((a,b)=>a+(b-mean)**2,0)/gaps.length);
-  spot=hits.every(h=>Math.hypot(h.x-hits[0].x,h.y-hits[0].y)<1.5)&&sd/mean<.08}
- if(robot||spot){blockUntil=t+3000;hits=[];warn();return false}
- return hits.filter(h=>t-h.t<1000).length<=15}
+/* Auto-clicker check, about twice as soft as the first version. A rejected hit gives nothing, there is no ban:
+   the next human-looking hit counts again. Mouse/touch and the space bar keep separate histories. */
+const mouseSeq=[],spaceSeq=[];
+function human(t,x,y,seq=mouseSeq){
+ if(seq.length&&t-seq[seq.length-1].t>2000)seq.length=0;
+ const last=seq[seq.length-1];
+ seq.push({t,x,y});if(seq.length>40)seq.shift();   /* every attempt is remembered, counted or not */
+ const no=()=>{warn();return false};
+ if(last&&t-last.t<22)return no();                              /* faster than a hand can */
+ if(seq.filter(h=>t-h.t<1000).length>32)return no();           /* over 32 per second */
+ const gaps=seq.slice(1).map((h,i)=>h.t-seq[i].t);
+ const run=gaps.slice(-20);
+ if(run.length===20&&Math.max(...run)-Math.min(...run)<=2)return no();   /* 20 gaps equal to 2 ms */
+ if(x!==undefined&&seq.length>=32){const a=seq.slice(-32),g=gaps.slice(-31),mean=g.reduce((p,v)=>p+v)/g.length,
+   sd=Math.sqrt(g.reduce((p,v)=>p+(v-mean)**2,0)/g.length);
+  if(a.every(h=>Math.hypot(h.x-a[0].x,h.y-a[0].y)<=1)&&sd/mean<.04)return no()}  /* one pixel AND metronome rhythm */
+ return true}
 /* ---------- input ---------- */
 let tool='palm';const ptr=new Map();let gesture=null,grabbed=null,pinch=null;
-function stopInput(){if(grabbed){grabbed.D.held=false;grabbed=null}creak(false);gesture=null;pinch=null;ptr.clear();hits=[]}
+function stopInput(){if(grabbed){grabbed.D.held=false;grabbed=null}creak(false);gesture=null;pinch=null;ptr.clear();mouseSeq.length=spaceSeq.length=0}
 function setTool(t){tool=t;$('palm').classList.toggle('on',t==='palm');$('fing').classList.toggle('on',t==='fing')}
 $('palm').onclick=()=>setTool('palm');$('fing').onclick=()=>setTool('fing');
 function shift(dx,dy){const o=add(add(cam.off,mul(C.r,dx)),mul(C.u,dy));cam.off=[clamp(o[0],-3,3),clamp(o[1],-3,3.6),clamp(o[2],-3,3)]}
@@ -534,9 +545,9 @@ const keyOf=id=>'5opka_score_'+id;
 function readP(id){let v=null;try{v=JSON.parse(localStorage.getItem(keyOf(id)))}catch(_){}return Object.assign({id,base:0,pending:0,flight:null,known:false,combo:0,comboSent:0},v,{known:false})}
 function writeP(p=P){if(p)try{localStorage.setItem(keyOf(p.id),JSON.stringify(p))}catch(_){}}
 function label(text){const total=P?P.base+P.pending:guest;count=total;$('n').textContent=total;
- $('best').textContent=text||(!S?'гость · на этом телефоне':P.pending?'не сохранено: '+P.pending:P.known?'✓ сохранено':'загрузка…')}
+ $('best').textContent=text||(!S?'гость · на этом телефоне':P.pending>300?'досылается: '+P.pending:P.pending?'не сохранено: '+P.pending:P.known?'✓ сохранено':'загрузка…')}
 function schedule(){if(!timer)timer=setTimeout(()=>{timer=0;save().catch(()=>{})},2500)}
-window.onPoint=lazy=>{const k=window.scoreMult?scoreMult():1;if(S&&P){P.pending+=k;writeP();if(!lazy)schedule()}else{guest+=k;try{localStorage.setItem(GUEST,guest)}catch(_){}}label()};
+window.onPoint=(lazy,fixed)=>{const k=fixed||(window.scoreMult?scoreMult():1);if(S&&P){P.pending+=k;writeP();if(!lazy)schedule()}else{guest+=k;try{localStorage.setItem(GUEST,guest)}catch(_){}}label()};
 function toSession(d,nick){const u=d.user;return{access_token:d.access_token,refresh_token:d.refresh_token,user_id:u.id,
  nickname:(u.user_metadata&&u.user_metadata.nickname)||nick||(u.email||'Игрок').split('@')[0].slice(0,20),expires_at:Date.now()+(d.expires_in||3600)*1000}}
 /* one refresh at a time: Supabase rotates refresh tokens */
@@ -562,38 +573,53 @@ const show=id=>{for(const o of['auth','acc','lb','shop','set','cur','menu','dail
 function expired(){writeP();S=null;P=null;store();ui();show('auth');$('msg').textContent='Сессия истекла, войдите снова.'}
 function enter(session){S=session;P=readP(S.user_id);budget=120;store();ui();show(null);save().catch(()=>{})}
 function asGuest(){S=null;P=null;ui()}
-/* ---------- score sync ---------- */
-function refill(){const t=Date.now();budget=Math.min(CAP,budget+(t-filled)/1000*RATE);filled=t}
-const rowUrl=()=>'/rest/v1/leaderboard?user_id=eq.'+S.user_id;
-function patch(p,d,keepalive){
- const stamp=new Date().toISOString(),to=p.base+d;p.flight={d,to,stamp};writeP(p);
- /* score=eq.base: if another phone added points meanwhile, nothing is overwritten and we retry */
- return authed(`/rest/v1/leaderboard?user_id=eq.${p.id}&score=eq.${p.base}`,{method:'PATCH',prefer:'return=representation',keepalive,body:{score:to,nickname:S.nickname,updated_at:stamp}})}
-function done(p,d){p.base+=d;p.pending=Math.max(0,p.pending-d);p.flight=null;budget-=d;writeP(p)}
-function failed(p,e){if(e.status)p.flight=null;writeP(p);throw e} /* network errors keep flight: checked next time */
+/* ---------- score and coins: deltas sent through the apply_progress RPC ---------- */
+let checked=0,lastBulk=0,chain=Promise.resolve();
+/* one server conversation at a time, shared with the profile sync */
+window.serial=fn=>{const r=chain.then(fn);chain=r.catch(()=>{});return r};
+const wallet=p=>window.wallet&&window.wallet.coins(p.id)!==null?window.wallet:null;
+function prepare(p,w){
+ let ds=p.pending;const dc=w.coins(p.id);
+ /* a big offline backlog goes in small portions, so the 10 minute limit isn't tripped at once */
+ if(ds>300){if(Date.now()-lastBulk<60000)ds=0;else{ds=400;lastBulk=Date.now()}}
+ if(!ds&&!dc)return null;
+ p.flight={s:ds,c:dc,bs:p.base,bc:w.base()};writeP(p);return p.flight}
+function rpc(f,keepalive){return authed('/rest/v1/rpc/apply_progress',{method:'POST',keepalive,body:{p_nickname:S.nickname,p_score_delta:f.s,p_coins_delta:f.c}})}
+function apply(p,w,f,r){
+ if(Array.isArray(r))r=r[0];
+ if(!r||r.score===undefined)throw Object.assign(new Error('непонятный ответ сервера'),{status:500});
+ p.base=+r.score;p.pending=Math.max(0,p.pending-f.s);p.flight=null;w.commit(p.id,f.c,+r.coins);writeP(p);
+ if(r.penalty&&window.toast)toast('Античит: за слишком быстрый набор списано 5000 очков и 5000 монет')}
+function failed(p,e){if(e.status)p.flight=null;writeP(p);throw e} /* network error: result unknown, checked next time */
 async function sync(){
  const s=S,p=P;if(!s||!p)return;
- const rows=await authed('/rest/v1/leaderboard?select=score,nickname,updated_at,max_combo&user_id=eq.'+s.user_id);
- if(P!==p)return;
- const row=rows[0],f=p.flight;
- if(f){if(row&&(Date.parse(row.updated_at)===Date.parse(f.stamp)||row.score===f.to))p.pending=Math.max(0,p.pending-f.d);p.flight=null}
- p.base=row?row.score||0:0;p.known=true;p.comboSent=row&&row.max_combo||0;p.combo=Math.max(p.combo,p.comboSent);if(p.combo>p.comboSent)scheduleCombo();if(row&&row.nickname)s.nickname=row.nickname;writeP(p);store();
- refill();const d=Math.max(0,Math.min(p.pending,Math.floor(budget)));
- if(row&&!d)return ui();
- label('сохраняю…');
- try{
-  if(row){const r=await patch(p,d);if(r.length)done(p,d);else{p.flight=null;schedule()}}
-  else{const stamp=new Date().toISOString();p.flight={d,to:d,stamp};writeP(p);
-   const r=await authed('/rest/v1/leaderboard',{method:'POST',prefer:'return=representation',body:{user_id:s.user_id,nickname:s.nickname,score:d,updated_at:stamp}});
-   if(!r.length)throw Object.assign(new Error('сервер не сохранил запись'),{status:400});done(p,d)}
- }catch(e){failed(p,e)}
- if(P===p){ui();if(p.pending)schedule()}}
-function save(){if(!S)return Promise.resolve();if(!busy)busy=sync().catch(e=>{if(P)label('нет связи · не сохранено: '+P.pending);throw e}).finally(()=>busy=null);return busy}
+ await window.serial(async()=>{
+  if(P!==p)return;
+  const w=wallet(p);if(!w){schedule();return} /* the profile isn't loaded yet */
+  if(!p.known||p.flight||Date.now()-checked>30000){
+   const row=(await authed('/rest/v1/leaderboard?select=score,nickname,updated_at,max_combo&user_id=eq.'+p.id))[0];
+   if(!row)await authed('/rest/v1/leaderboard?on_conflict=user_id',{method:'POST',prefer:'resolution=ignore-duplicates,return=minimal',body:{user_id:p.id,nickname:s.nickname,score:0}});
+   const bank=(await authed('/rest/v1/profiles?select=coins&user_id=eq.'+p.id))[0];
+   if(P!==p)return;
+   const score=row&&row.score||0,coins=bank&&bank.coins||0,f=p.flight;
+   if(f){
+    if(f.to!==undefined){if(row&&(Date.parse(row.updated_at)===Date.parse(f.stamp)||score===f.to))p.pending=Math.max(0,p.pending-f.d)}
+    else if(score===f.bs+f.s&&coins===f.bc+f.c){p.pending=Math.max(0,p.pending-f.s);w.commit(p.id,f.c,coins)}
+    p.flight=null}
+   p.base=score;w.server(p.id,coins);p.known=true;checked=Date.now();
+   p.comboSent=row&&row.max_combo||0;p.combo=Math.max(p.combo,p.comboSent);if(p.combo>p.comboSent)scheduleCombo();
+   if(row&&row.nickname)s.nickname=row.nickname;writeP(p);store()}
+  const f=prepare(p,w);if(!f)return;
+  try{apply(p,w,f,await rpc(f))}catch(e){failed(p,e)}
+ });
+ if(P===p){ui();if(p.pending&&p.pending<=300)schedule()}}
+function save(){if(!S)return Promise.resolve();if(!busy)busy=sync().catch(e=>{if(P)label((e.status?'сервер отклонил ('+e.status+')':'нет связи')+' · не сохранено: '+P.pending);throw e}).finally(()=>busy=null);return busy}
+window.progressSoon=()=>{if(S)schedule()};
 /* closing the tab: one keepalive request, sent synchronously */
-function flush(){const p=P;if(!S||!p||busy||navigator.onLine===false||!p.known||p.flight||!p.pending||Date.now()>S.expires_at)return;
- refill();const d=Math.min(p.pending,Math.floor(budget));if(d<=0)return;
- busy=patch(p,d,true).then(r=>{if(r.length)done(p,d);else p.flight=null;writeP(p);if(P===p)label()}).catch(e=>failed(p,e)).catch(()=>{}).finally(()=>busy=null)}
-setInterval(()=>{if(S&&P&&(P.pending||!P.known))save().catch(()=>{})},8000);
+function flush(){const p=P;if(!S||!p||busy||navigator.onLine===false||!p.known||p.flight||Date.now()>S.expires_at)return;
+ const w=wallet(p);if(!w)return;const f=prepare(p,w);if(!f)return;
+ busy=rpc(f,true).then(r=>{apply(p,w,f,r);if(P===p)label()}).catch(e=>failed(p,e)).catch(()=>{}).finally(()=>busy=null)}
+setInterval(()=>{if(S&&P&&(P.pending||!P.known||(wallet(P)&&wallet(P).coins(P.id))))save().catch(()=>{})},8000);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();else save().catch(()=>{})});addEventListener('pagehide',flush);addEventListener('online',()=>save().catch(()=>{}));
 /* ---------- best combo of all time (updated_at is left alone: the score sync relies on it) ---------- */
 let comboGuest=0,comboTimer=0,comboBusy=false;
@@ -721,25 +747,25 @@ const clean=u=>{u=u||{};const old={slap:'juicy',heart:'crit',x2score:'double'},o
 const zero=()=>clean();
 /* base + delta = coins, upgrades include "bought" = levels not yet on the server, frac = hundredths of a coin */
 function read(k){let v=null;try{v=JSON.parse(localStorage.getItem(k))}catch(_){}
- v=v||{};return{key:k,base:+v.base||0,delta:+v.delta||0,frac:+v.frac||0,upgrades:clean(v.upgrades),bought:clean(v.bought),dirty:!!v.dirty,flight:v.flight||null,seen:0,daily:v.daily||null,streak:+v.streak||0,day:v.day||null,lbStreak:null}}
+ v=v||{};return{key:k,base:+v.base||0,delta:+v.delta||0,frac:+v.frac||0,upgrades:clean(v.upgrades),bought:clean(v.bought),dirty:!!v.dirty,flight:v.flight||null,seen:0,ready:false,noRow:false,daily:v.daily||null,streak:+v.streak||0,day:v.day||null,lbStreak:null}}
 let G=read(GUEST),P=G,uid=null,busy=null,timer=0;
 const write=(p=P)=>{try{localStorage.setItem(p.key,JSON.stringify(p))}catch(_){}};
-const coins=()=>Math.max(0,P.base+P.delta),lvl=id=>P.upgrades[id];
+const coins=()=>P.base+P.delta,lvl=id=>P.upgrades[id];
 window.stretchLevel=()=>lvl('stretch');window.scoreMult=()=>1+lvl('x2score');
 /* ---------- sync with public.profiles ---------- */
 const COLS='/rest/v1/profiles?select=coins,upgrades,daily,streak,last_streak_date,updated_at&user_id=eq.';
 function applied(p,f){p.delta-=f.sent;for(const k in p.bought)p.bought[k]=Math.max(0,p.bought[k]-((f.bought||{})[k]||0))}
 function upsert(p,keepalive){
- const f={stamp:new Date().toISOString(),sent:p.delta,bought:{...p.bought}},value=Math.max(0,p.base+p.delta);p.flight=f;p.dirty=false;write(p);
+ const f={stamp:new Date().toISOString(),sent:0,bought:{...p.bought}},fresh=p.noRow;p.flight=f;p.dirty=false;write(p);
  return net.authed('/rest/v1/profiles',{method:'POST',keepalive,prefer:'resolution=merge-duplicates,return=minimal',
-   body:{user_id:uid,coins:value,upgrades:p.upgrades,updated_at:f.stamp,...(p.daily&&{daily:p.daily}),...(p.day&&{streak:p.streak,last_streak_date:p.day})}})
-  .then(()=>{applied(p,f);p.base=value;p.flight=null;write(p)},e=>{p.dirty=true;if(e.status)p.flight=null;write(p);throw e})}
+   body:{user_id:uid,...(fresh&&{coins:0}),upgrades:p.upgrades,updated_at:f.stamp,...(p.daily&&{daily:p.daily}),...(p.day&&{streak:p.streak,last_streak_date:p.day})}})
+  .then(()=>{applied(p,f);p.flight=null;p.noRow=false;p.ready=true;write(p)},e=>{p.dirty=true;if(e.status)p.flight=null;write(p);throw e})}
 async function sync(){
  const p=P,id=uid;if(!id)return;
  const row=(await net.authed(COLS+id))[0];if(P!==p)return;
  if(p.flight){if(row&&Date.parse(row.updated_at)===Date.parse(p.flight.stamp))applied(p,p.flight);p.flight=null}
  if(row){p.base=row.coins||0;const srv=clean(row.upgrades);for(const it of ITEMS)p.upgrades[it.id]=Math.min(it.max,srv[it.id]+p.bought[it.id])}
- else{p.base=0;p.dirty=true;
+ else{p.base=0;p.dirty=true;p.noRow=true;
   if(G.delta>0||Object.values(G.upgrades).some(Boolean)){ /* brand new profile takes over guest progress, once */
    p.delta+=G.delta;for(const k in G.upgrades){p.bought[k]=Math.max(p.bought[k],G.upgrades[k]);p.upgrades[k]=Math.max(p.upgrades[k],G.upgrades[k])}
    G.base=G.delta=0;G.upgrades=zero();write(G)}}
@@ -749,18 +775,19 @@ async function sync(){
  tickStreak(p);
  mergeDaily(p,row?row.daily:G.daily);
  p.seen=Date.now();write(p);draw();
- if(p.dirty||p.delta)await upsert(p);
+ if(row){p.noRow=false;p.ready=true}
+ if(p.dirty)await upsert(p);
  draw();pushStreak(p).catch(()=>{})}
-function save(){if(!uid)return Promise.resolve();if(!busy){const run=sync().catch(e=>{draw();throw e}).finally(()=>{if(busy===run)busy=null});busy=run}return busy}
+function save(){if(!uid)return Promise.resolve();if(!busy){const run=window.serial(sync).catch(e=>{draw();throw e}).finally(()=>{if(busy===run)busy=null});busy=run}return busy}
 /* run a server call that changes coins without racing our own profile sync, then re-read the balance */
 window.withProfile=async fn=>{await save();while(busy)await busy.catch(()=>{});const run=Promise.resolve().then(fn);busy=run;try{await run}finally{if(busy===run)busy=null}await save()};
-function changed(){P.dirty=true;write();draw();if(uid&&!timer)timer=setTimeout(()=>{timer=0;save().catch(()=>{})},2500)}
-function flush(){const p=P;if(!uid||busy||p.flight||!(p.dirty||p.delta)||navigator.onLine===false||Date.now()-p.seen>60000)return;
+function changed(){P.dirty=true;write();draw();if(window.progressSoon)progressSoon();if(uid&&!timer)timer=setTimeout(()=>{timer=0;save().catch(()=>{})},2500)}
+function flush(){const p=P;if(!uid||busy||p.flight||!p.dirty||!p.ready||navigator.onLine===false||Date.now()-p.seen>60000)return;
  busy=upsert(p,true).catch(()=>{}).finally(()=>busy=null)}
 window.onAccount=()=>{const id=window.net&&net.user?net.user.user_id:null;if(id===uid){if(!id)setTimeout(()=>newDay(),0);return draw()}
  write();uid=id;busy=null;P=id?read(keyOf(id)):(G=read(GUEST));draw();if(id)save().catch(()=>{});else setTimeout(()=>newDay(),0)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();else save().catch(()=>{})});addEventListener('pagehide',flush);addEventListener('online',()=>save().catch(()=>{}));
-setInterval(()=>{if(uid&&(P.dirty||P.delta||!P.seen))save().catch(()=>{})},8000);
+setInterval(()=>{if(uid&&(P.dirty||!P.seen))save().catch(()=>{})},8000);
 /* ---------- Moscow days ---------- */
 const mskDay=(back=0)=>new Date(Date.now()+3*3600e3-back*864e5).toISOString().slice(0,10);
 function tickStreak(p){const today=mskDay();if(p.day===today)return;p.streak=p.day===mskDay(1)?p.streak+1:1;p.day=today;p.dirty=true}
@@ -807,6 +834,9 @@ setInterval(newDay,15000);document.addEventListener('visibilitychange',()=>{if(!
 const dailyBtn=document.createElement('button');dailyBtn.id='dailyBtn';dailyBtn.hidden=true;document.body.appendChild(dailyBtn);
 dailyBtn.onclick=()=>{for(const o of['auth','acc','lb','shop','set','cur','menu'])$(o)&&$(o).classList.remove('show');$('daily').classList.add('show');newDay();drawDaily()};
 $('dailyClose').onclick=()=>$('daily').classList.remove('show');
+/* the coin side of the apply_progress sync */
+window.wallet={coins:id=>uid===id&&P.ready?P.delta:null,base:()=>P.base,
+ server(id,c){if(uid===id){P.base=c;write();draw()}},commit(id,sent,c){if(uid===id){P.delta-=sent;P.base=c;write();draw()}}};
 /* ---------- the pink heart: 20 s wait, then it glows ---------- */
 const WAIT=20,AT=[.567,2.07,.37];
 const heart={on:false,left:WAIT};window.heart=heart;window.heartGlow=0;
@@ -815,15 +845,20 @@ function chime(f){if(!ac||muted)return;const t=ac.currentTime;f.forEach((v,i)=>t
 let prev=performance.now(),spark=0;
 setInterval(()=>{const t=performance.now(),dt=Math.min(.25,(t-prev)/1000);prev=t;
  const paused=window.frozen||document.hidden||!window.__ready||!!document.querySelector('.ov.show');
- if(!paused){heart.left-=dt;if(heart.left<=0){heart.on=!heart.on;heart.left=heart.on?duration():WAIT;if(heart.on)chime([988,1319])}}
+ if(!paused){heart.left-=dt;if(heart.left<=0){heart.on=!heart.on;heart.left=heart.on?duration():WAIT;
+  if(heart.on){heart.pc=!!window.pcMode;chime([988,1319])}
+  else if(heart.pc&&window.pcMode){P.delta-=500;changed();buzz(60);if(window.toast)toast('💔 Сердечко пропущено: −500 монет')}}}
  window.heartGlow=heart.on?.75+.25*Math.sin(t/90):0;
  if(heart.on&&!paused){spark+=dt;if(spark>.16){spark=0;emit(add(AT,[rnd(-.22,.22),rnd(-.2,.2),.03]),[rnd(-.25,.25),rnd(.2,.8),rnd(0,.3)],[1,.3,.7],rnd(.07,.15),rnd(.4,.8),0);
    emit(AT,[0,0,0],[.5,.06,.3],.5,.18,0)}}},60);
 /* ---------- coins: 1 per hit, x2 only for the glowing heart ---------- */
 let streak=0,until=0,windowMs=1300;
 window.comboKeep=()=>{if(streak)until=performance.now()+windowMs};
+function comboHit(){const t=performance.now();windowMs=1300+100*lvl('combo');streak=t<until?streak+1:1;until=t+windowMs;if(window.onCombo)onCombo(streak);onDaily('combo',streak)}
+let presses=0;
+window.onSpace=()=>{comboHit();if(++presses%2)return;P.delta+=1;changed();window.onPoint(false,1)};
 window.onReward=(onHeart,x,y,p,n)=>{
- const t=performance.now();windowMs=1300+100*lvl('combo');streak=t<until?streak+1:1;until=t+windowMs;if(window.onCombo)onCombo(streak);onDaily('combo',streak);
+ comboHit();
  const bonus=onHeart&&heart.on;
  P.frac+=(100+lvl('slap'))*(bonus?2:1);const gain=Math.floor(P.frac/100);P.frac-=gain*100;P.delta+=gain;changed();
  if(bonus){onDaily('heart',1);heart.on=false;heart.left=WAIT;window.heartGlow=0;chime([784,1047,1319,1568]);popup('X2! +'+gain+' 🪙',x,y-48,true);
@@ -934,7 +969,7 @@ body.frozen .tap{display:none}
 <script>
 'use strict';
 (()=>{
-const PERIOD=5,CUR=[{name:'Обычный курсор',n:1,cost:5000,c:'#cfd6ff'},{name:'Золотой курсор',n:3,cost:35000,c:'#ffd21f'},{name:'Алмазный курсор',n:6,cost:150000,c:'#4fe3ff'}];
+const PERIOD=5,CUR=[{name:'Обычный курсор',n:1,cost:3000,c:'#cfd6ff'},{name:'Золотой курсор',n:3,cost:10000,c:'#ffd21f'},{name:'Алмазный курсор',n:6,cost:35000,c:'#4fe3ff'}];
 const icon=c=>'<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="16" fill="#1c0638" stroke="'+c+'" stroke-width="2"/><path d="M20 12l28 25-13 1 8 14-8 4-7-15-9 9z" fill="'+c+'" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><path d="M10 14l6 3M14 7l4 6M8 24h7" stroke="'+c+'" stroke-width="3" stroke-linecap="round"/></svg>';
 const num=x=>x.toLocaleString('ru-RU');
 const level=()=>window.cursorLevel?cursorLevel():0,rate=l=>CUR.slice(0,l).reduce((a,c)=>a+c.n,0);
@@ -1089,6 +1124,30 @@ const press=(id,target)=>$(id).onclick=()=>{openMenu(false);$(target).click()};
 press('mAcc','accBtn');press('mLb','lbBtn');press('mShop','shopBtn');press('mCur','curBtn');press('mSet','gear');press('mDaily','dailyBtn');
 $('mHeat').onclick=()=>{btn.click();if(heatOn)openMenu(false)};
 loadGoal();
+})();
+</script>
+<style>
+#mode{right:10px;top:calc(68px + env(safe-area-inset-top));padding:5px 10px;font-size:12px;pointer-events:none;white-space:nowrap}
+#combo{top:calc(102px + env(safe-area-inset-top))}
+</style>
+<div class="p" id="mode"></div>
+<script>
+'use strict';
+(()=>{
+const KEY='5opka_mode';
+window.pcMode=false;try{pcMode=localStorage.getItem(KEY)==='pc'}catch(_){}
+const b=document.createElement('button');b.id='mMode';$('menuList').insertBefore(b,$('mSet'));
+let presses=0;
+function paint(){b.textContent=pcMode?'🖥 Режим: ПК (пробел — удар)':'📱 Режим: Телефон';$('mode').textContent=pcMode?'🖥 Режим: ПК · пробел '+(presses%2)+'/2':'📱 Режим: Телефон'}
+b.onclick=()=>{pcMode=!pcMode;try{localStorage.setItem(KEY,pcMode?'pc':'phone')}catch(_){}b.blur();paint()};
+const typing=e=>/^(INPUT|TEXTAREA)$/.test(e.target.tagName);
+addEventListener('keydown',e=>{if(!pcMode||e.code!=='Space'||typing(e))return;
+ e.preventDefault(); /* the space bar must not press a focused button */
+ if(e.repeat||!e.isTrusted||!window.__ready||window.frozen||document.querySelector('.ov.show'))return; /* holding the key is one press */
+ audio();stamp={t:e.timeStamp,ok:true};window.spaceCounted=false;spaceHit();
+ if(window.spaceCounted){presses++;paint()}});
+addEventListener('keyup',e=>{if(pcMode&&e.code==='Space'&&!typing(e))e.preventDefault()});
+paint();
 })();
 </script>
 <style>
