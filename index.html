@@ -559,7 +559,7 @@ const keyOf=id=>'5opka_score_'+id;
 function readP(id){let v=null;try{v=JSON.parse(localStorage.getItem(keyOf(id)))}catch(_){}return Object.assign({id,base:0,pending:0,flight:null,known:false,combo:0,comboSent:0},v,{known:false})}
 function writeP(p=P){if(p)try{localStorage.setItem(keyOf(p.id),JSON.stringify(p))}catch(_){}}
 function label(text){const total=P?P.base+P.pending:guest;count=total;$('n').textContent=total;
- $('best').textContent=text||(!S?'гость · на этом телефоне':P.pending>1500*mult()?'досылается: '+P.pending:P.pending?'не сохранено: '+P.pending:P.known?'✓ сохранено':'загрузка…')}
+ $('best').textContent=text||(!S?'гость · на этом телефоне':P.pending?'не сохранено: '+P.pending:P.known?'✓ сохранено':'загрузка…')}
 function schedule(){if(!timer)timer=setTimeout(()=>{timer=0;save().catch(()=>{})},2500)}
 /* rebirth multiplier, kept in hundredths so that nothing is lost to rounding */
 let guestCarry=0;
@@ -587,27 +587,24 @@ function human(e){const t=((e.code||'')+' '+e.message).toLowerCase();
  return'Ошибка: '+e.message}
 /* ---------- session ---------- */
 function ui(){$('accBtn').textContent=S?'👤 '+S.nickname:'👤 Войти';label();if(window.onAccount)onAccount();if(window.onAccountGoal)onAccountGoal()}
-const show=id=>{for(const o of['auth','acc','lb','shop','set','cur','menu','daily','reb'])if($(o))$(o).classList.toggle('show',o===id)};
+const show=id=>{for(const o of['auth','acc','lb','shop','set','cur','menu','daily','reb','stats'])if($(o))$(o).classList.toggle('show',o===id)};
 function expired(){writeP();S=null;P=null;store();ui();show('auth');$('msg').textContent='Сессия истекла, войдите снова.'}
 function enter(session){S=session;P=readP(S.user_id);budget=120;store();ui();show(null);save().catch(()=>{})}
 function asGuest(){S=null;P=null;ui()}
 /* ---------- score and coins: deltas sent through the apply_progress RPC ---------- */
-let checked=0,lastBulk=0,chain=Promise.resolve();
+let checked=0,chain=Promise.resolve();
 /* one server conversation at a time, shared with the profile sync */
 window.serial=fn=>{const r=chain.then(fn);chain=r.catch(()=>{});return r};
 const wallet=p=>window.wallet&&window.wallet.coins(p.id)!==null?window.wallet:null;
 function prepare(p,w){
- let ds=p.pending;const dc=w.coins(p.id);
- /* a big offline backlog goes in small portions, so the 10 minute limit isn't tripped at once */
- if(ds>1500*mult()){if(Date.now()-lastBulk<60000)ds=0;else{ds=Math.floor(400*mult());lastBulk=Date.now()}}
+ const ds=p.pending;const dc=w.coins(p.id);
  if(!ds&&!dc)return null;
  p.flight={s:ds,c:dc,bs:p.base,bc:w.base()};writeP(p);return p.flight}
 function rpc(f,keepalive){return authed('/rest/v1/rpc/apply_progress',{method:'POST',keepalive,body:{p_nickname:S.nickname,p_score_delta:f.s,p_coins_delta:f.c}})}
 function apply(p,w,f,r){
  if(Array.isArray(r))r=r[0];
  if(!r||r.score===undefined)throw Object.assign(new Error('непонятный ответ сервера'),{status:500});
- p.base=+r.score;p.pending=Math.max(0,p.pending-f.s);p.flight=null;w.commit(p.id,f.c,+r.coins,r.run_score);writeP(p);
- if(r.penalty&&window.toast)toast('Античит: за слишком быстрый набор списано 5000 очков и 5000 монет')}
+ p.base=+r.score;p.pending=Math.max(0,p.pending-f.s);p.flight=null;w.commit(p.id,f.c,+r.coins,r.run_score);writeP(p);}
 function failed(p,e){if(e.status)p.flight=null;writeP(p);throw e} /* network error: result unknown, checked next time */
 async function sync(){
  const s=S,p=P;if(!s||!p)return;
@@ -630,7 +627,7 @@ async function sync(){
   const f=prepare(p,w);if(!f)return;
   try{apply(p,w,f,await rpc(f))}catch(e){failed(p,e)}
  });
- if(P===p){ui();if(p.pending&&p.pending<=1500*mult())schedule()}}
+ if(P===p){ui();if(p.pending)schedule()}}
 function save(){if(!S)return Promise.resolve();if(!busy)busy=sync().catch(e=>{if(P)label((e.status?'сервер отклонил ('+e.status+')':'нет связи')+' · не сохранено: '+P.pending);throw e}).finally(()=>busy=null);return busy}
 window.progressSoon=()=>{if(S)schedule()};
 /* closing the tab: one keepalive request, sent synchronously */
@@ -653,7 +650,7 @@ async function saveCombo(keepalive){const p=P;if(!S||!p||!p.known||comboBusy||p.
 setInterval(()=>{saveCombo().catch(()=>{})},8000);
 const flushCombo=()=>{if(S&&Date.now()<S.expires_at)saveCombo(true).catch(()=>{})};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushCombo()});addEventListener('pagehide',flushCombo);
-window.net={get user(){return S},authed,http,save,pending:()=>S&&P?P.pending:0};
+window.net={get user(){return S},authed,http,save,pending:()=>S&&P?P.pending:0,combo:()=>myCombo()};
 /* ---------- leaderboard: by score or by best combo ---------- */
 let top='score';
 function renderTop(){const list=$('list');list.textContent='';
@@ -728,9 +725,9 @@ $('lbRefresh').onclick=loadTop;
  <div class="head"><h2>♻️ Перерождение</h2><button id="rebClose">✕</button></div>
  <div class="msg" id="rebInfo" style="color:#fff"></div>
  <b style="display:block;margin-top:10px;color:#ff9a8a">Сбросится:</b>
- <ul><li>очки текущего цикла</li><li>все монеты</li><li>все улучшения, включая «X2 очки»</li><li>все курсоры</li></ul>
+ <ul><li>очки текущего цикла</li><li>все монеты</li></ul>
  <b style="display:block;margin-top:10px;color:#7dffa0">Останется:</b>
- <ul><li>вечный рекорд в топе и комбо-рекорд</li><li>стрик и ежедневные задания</li><li>титулы и лапки 🐾</li><li>тепловая карта, общая цель, настройки</li></ul>
+ <ul><li>вся прокачка, включая «X2 очки» и «X2 монеты»</li><li>все курсоры</li><li>предметы, титулы и лапки 🐾</li><li>вечный рекорд в топе и комбо-рекорд</li><li>стрик и ежедневные задания</li><li>тепловая карта, общая цель, настройки</li></ul>
  <button class="go" id="rebYes">Подтвердить перерождение</button><button id="rebNo">Отмена</button>
 </div></div>
 <style>
@@ -766,18 +763,27 @@ const ICONS={
  slap:svg('<path d="M20 34V17a4 4 0 018 0v12V12a4 4 0 018 0v17V15a4 4 0 018 0v18l3-6c3-5 9-2 7 3l-7 16c-3 7-8 9-15 9-9 0-15-5-15-13l1-18z" transform="translate(-4 1)" fill="#ffc905" stroke="#2a0c52" stroke-width="2.5" stroke-linejoin="round"/><circle cx="47" cy="17" r="10" fill="#ffe45c" stroke="#ff8a12" stroke-width="3"/><path d="M47 12v10M44 15h6" stroke="#b86b00" stroke-width="2.5" stroke-linecap="round"/>'),
  combo:svg('<path d="M33 7c2 12 17 17 17 32 0 11-8 18-18 18s-18-7-18-17c0-8 5-12 8-17 1 6 3 8 6 9-2-10 1-18 5-25z" fill="#ff7a18" stroke="#ffd21f" stroke-width="2.5" stroke-linejoin="round"/><path d="M36 27L23 43h8l-3 12 13-17h-8z" fill="#fff3a0" stroke="#2a0c52" stroke-width="2" stroke-linejoin="round"/>'),
  heart:svg('<path d="M32 52C8 37 10 17 22 15c5-1 8 2 10 6 2-4 5-7 10-6 12 2 14 22-10 37z" fill="#ff3f9e" stroke="#ffd0e8" stroke-width="3" stroke-linejoin="round"/><ellipse cx="22" cy="24" rx="4" ry="3" fill="#fff" opacity=".85"/><path d="M52 8v10M47 13h10M10 44v8M6 48h8" stroke="#ff9fd0" stroke-width="2.5" stroke-linecap="round"/>'),
+ x2coins:svg('<circle cx="32" cy="32" r="23" fill="#ffd21f" stroke="#ff8a12" stroke-width="4"/><circle cx="32" cy="32" r="17" fill="#ffe45c" stroke="#b86b00" stroke-width="2"/><text x="32" y="40" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" font-size="22" fill="#2a0c52">×2</text>'),
  x2score:svg('<path d="M32 6l7 8 11-1 1 11 8 8-8 8-1 11-11-1-7 8-7-8-11 1-1-11-8-8 8-8 1-11 11 1z" fill="#ffd21f" stroke="#ff8a12" stroke-width="3" stroke-linejoin="round"/><text x="32" y="41" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" font-size="24" fill="#2a0c52">×2</text>')};
 const num=x=>x.toLocaleString('ru-RU');
 const ITEMS=[
  {id:'stretch',name:'Сила растяжения',max:20,desc:l=>`Уровень ${l}/20: +5% за уровень. Сейчас +${5*l}%`},
  {id:'slap',name:'Сочный шлепок',max:50,desc:l=>`+1% к монетам за уровень. Сейчас +${l}%`},
- {id:'combo',name:'Комбо-мастер',max:50,desc:l=>`+0,1 с на комбо за уровень. Окно ${num(1.3+l/10)} с. Монеты не даёт`},
- {id:'heart',name:'Долгое сердечко',max:50,desc:l=>`+0,25 с свечения за уровень. Светится ${num(5+l/4)} с`},
+ {id:'heart',name:'Долгое сердечко',max:50,desc:l=>`+0,25 с свечения за уровень. Светится ${num(10+l/4)} с`},
  {id:'x2score',name:'X2 ОЧКИ',max:1,desc:l=>l?'Включено: очки в таблице лидеров удваиваются':'Удваивает очки в таблице лидеров (не монеты)'},
- {id:'cursor_level',max:4,hidden:true}];
-const price=(it,l)=>it.id==='x2score'?100000:(l+1)*1000;
+ {id:'x2coins',name:'X2 МОНЕТЫ',max:1,desc:l=>l?'Включено: монеты за удары и курсоры удваиваются':'Удваивает монеты за удары, щипки, пробел и курсоры'},
+ ...['basic','gold','diamond','poverty'].map(k=>({id:'cur_'+k,max:1,hidden:true}))];
+const price=(it,l)=>it.id==='x2score'||it.id==='x2coins'?100000:(l+1)*1000;
 /* clean() also reads the level names used by the previous version */
-const clean=u=>{u=u||{};const old={slap:'juicy',heart:'crit',x2score:'double'},o={};for(const it of ITEMS)o[it.id]=clamp(Math.floor(+(u[it.id]??u[old[it.id]]))||0,0,it.max);return o};
+/* cursors are stored on the server as upgrades.cursors; here they are flat cur_* flags.
+   An old cursor_level turns into the one cursor of that level. */
+const CURS=['basic','gold','diamond','poverty'];
+const clean=u=>{u=u||{};const old={slap:'juicy',heart:'crit',x2score:'double'},o={};
+ for(const it of ITEMS){if(it.id.startsWith('cur_')){const k=it.id.slice(4);o[it.id]=(u.cursors&&u.cursors[k])||u[it.id]||+u.cursor_level===CURS.indexOf(k)+1?1:0}
+  else o[it.id]=clamp(Math.floor(+(u[it.id]??u[old[it.id]]))||0,0,it.max)}
+ return o};
+const toServer=up=>{const o={cursors:{}};for(const it of ITEMS){if(it.id.startsWith('cur_')){if(up[it.id])o.cursors[it.id.slice(4)]=true}else o[it.id]=up[it.id]}return o};
+const legacy=u=>!!u&&(u.cursor_level!==undefined||u.combo!==undefined);
 const zero=()=>clean();
 /* base + delta = coins, upgrades include "bought" = levels not yet on the server, frac = hundredths of a coin */
 function read(k){let v=null;try{v=JSON.parse(localStorage.getItem(k))}catch(_){}
@@ -792,13 +798,13 @@ function applied(p,f){p.delta-=f.sent;for(const k in p.bought)p.bought[k]=Math.m
 function upsert(p,keepalive){
  const f={stamp:new Date().toISOString(),sent:0,bought:{...p.bought}},fresh=p.noRow;p.flight=f;p.dirty=false;write(p);
  return net.authed('/rest/v1/profiles',{method:'POST',keepalive,prefer:'resolution=merge-duplicates,return=minimal',
-   body:{user_id:uid,...(fresh&&{coins:0}),upgrades:p.upgrades,updated_at:f.stamp,...(p.daily&&{daily:p.daily}),...(p.day&&{streak:p.streak,last_streak_date:p.day})}})
+   body:{user_id:uid,...(fresh&&{coins:0}),upgrades:toServer(p.upgrades),updated_at:f.stamp,...(p.daily&&{daily:p.daily}),...(p.day&&{streak:p.streak,last_streak_date:p.day})}})
   .then(()=>{applied(p,f);p.flight=null;p.noRow=false;p.ready=true;write(p)},e=>{p.dirty=true;if(e.status)p.flight=null;write(p);throw e})}
 async function sync(){
  const p=P,id=uid;if(!id)return;
  const row=(await net.authed(COLS+id))[0];if(P!==p)return;
  if(p.flight){if(row&&Date.parse(row.updated_at)===Date.parse(p.flight.stamp))applied(p,p.flight);p.flight=null}
- if(row){adopt(p,row);p.base=row.coins||0;const srv=clean(row.upgrades);for(const it of ITEMS)p.upgrades[it.id]=Math.min(it.max,srv[it.id]+p.bought[it.id])}
+ if(row){if(legacy(row.upgrades))p.dirty=true;adopt(p,row);p.base=row.coins||0;const srv=clean(row.upgrades);for(const it of ITEMS)p.upgrades[it.id]=Math.min(it.max,srv[it.id]+p.bought[it.id])}
  else{p.base=0;p.dirty=true;p.noRow=true;
   if(G.delta>0||Object.values(G.upgrades).some(Boolean)){ /* brand new profile takes over guest progress, once */
    p.delta+=G.delta;for(const k in G.upgrades){p.bought[k]=Math.max(p.bought[k],G.upgrades[k]);p.upgrades[k]=Math.max(p.upgrades[k],G.upgrades[k])}
@@ -835,8 +841,14 @@ async function pushStreak(p){if(!uid||P!==p)return;
 const TITLE_NAMES={prefix_bucky:'кривозубый крестьянин'};
 const titleList=v=>(Array.isArray(v)?v:v&&typeof v==='object'?Object.keys(v).filter(k=>v[k]):[]).map(t=>TITLE_NAMES[t]||String(t));
 function adopt(p,row){p.rebirths=+row.rebirths||0;p.paws=+row.paws||0;p.title=row.title||'';p.owned=titleList(row.titles_owned);p.run=+row.run_score||0}
-function earn(hundredths){P.frac+=hundredths*(100+25*P.rebirths);const g=Math.floor(P.frac/10000);P.frac-=g*10000;P.delta+=g;return g}
-window.rebirthMult=()=>1+.25*P.rebirths;window.pawCount=()=>P.paws;
+/* base is in hundredths of a coin; combo, x2 and rebirths multiply it. Kept in millionths, so nothing is lost. */
+function earn(base,comboPct=0){P.frac+=base*(100+comboPct)*(100+25*P.rebirths)*(1+lvl('x2coins'));const g=Math.floor(P.frac/1e6);P.frac-=g*1e6;P.delta+=g;return g}
+const comboPct=()=>Math.floor(streak/100);
+window.rebirthMult=()=>1+.25*P.rebirths;
+window.gameStats=()=>{const c=window.cursorInfo?cursorInfo():{names:[],rate:0},score=+$('n').textContent||0;
+ return{account:!!uid,coins:coins(),score,run:uid?runNow():0,need:P.rebirths<MAXR?need(P.rebirths):0,paws:P.paws,rebirths:P.rebirths,mult:1+.25*P.rebirths,
+  combo:streak,maxCombo:Math.max(net.combo(),streak),comboPct:comboPct(),streak:P.streak,cursors:c.names,rate:c.rate,x2score:!!lvl('x2score'),x2coins:!!lvl('x2coins'),
+  unsentScore:net.pending(),unsentCoins:uid?P.delta:0}};window.pawCount=()=>P.paws;
 const need=r=>50000+r*5000,MAXR=42,runNow=()=>P.run+net.pending();
 const say_=t=>window.toast(t);
 /* Flush everything, then call a server function and take its result as the truth.
@@ -871,7 +883,10 @@ $('rebClose').onclick=$('rebNo').onclick=()=>$('reb').classList.remove('show');
 $('rebYes').onclick=async()=>{const before=P.rebirths;$('rebYes').disabled=true;
  try{const{r,row}=await serverAction('perform_rebirth',{});
   if(!((+row.rebirths||0)>before))return say_('Не получилось: '+refusal(r));
-  adopt(P,row);P.base=row.coins||0;P.delta=0;P.frac=0;P.upgrades=clean(row.upgrades);P.bought=clean();P.dirty=false;P.sent='';write();draw();
+  const owned=P.owned,title=P.title,paws=P.paws;adopt(P,row);
+  /* upgrades, cursors and titles stay; only the cycle score and coins start over */
+  if(!row.titles_owned)P.owned=owned;if(row.title===undefined)P.title=title;if(row.paws===undefined)P.paws=paws;
+  P.base=row.coins||0;P.delta=0;P.frac=0;P.sent='';write();draw();
   $('reb').classList.remove('show');pushStreak(P).catch(()=>{});
   window.startMask().catch(()=>{window.maskMode=false;document.body.classList.remove('mask')})}
  catch(e){say_(why(e))}finally{$('rebYes').disabled=false}};
@@ -880,11 +895,11 @@ async function buyItem(item,coinsNeed,done){
  if(!uid)return say_('Для покупки за лапки войдите в аккаунт');
  if(coins()<coinsNeed||P.paws<1)return say_(`Нужно ${num(coinsNeed)} монет и 1 🐾`);
  try{const{r,row}=await serverAction('buy_shop_item',{p_item:item});
-  adopt(P,row);P.base=row.coins||0;const u=clean(row.upgrades);for(const k in u)P.upgrades[k]=u[k];P.sent='';write();draw();
+  adopt(P,row);P.base=row.coins||0;const u=clean(row.upgrades);for(const k in u)P.upgrades[k]=Math.max(P.upgrades[k],u[k]);P.sent='';write();draw();
   if(!done())return say_('Покупка не прошла: '+refusal(r));
   onDaily('buy',1);chime([660,990,1320]);buzz(60);say_('Куплено!');pushStreak(P).catch(()=>{})}
  catch(e){say_(why(e))}}
-window.buyPoverty=()=>buyItem('cursor_poverty',60000,()=>P.upgrades.cursor_level>=4);
+window.buyPoverty=()=>{if(!lvl('cur_poverty'))buyItem('cursor_poverty',60000,()=>!!P.upgrades.cur_poverty)};
 const PREFIX='кривозубый крестьянин';
 const hasPrefix=()=>P.title===PREFIX||P.owned.includes(PREFIX);
 const prefixCard=document.createElement('div');prefixCard.className='card';
@@ -950,7 +965,7 @@ window.wallet={coins:id=>uid===id&&P.ready?P.delta:null,base:()=>P.base,
 /* ---------- the pink heart: 20 s wait, then it glows ---------- */
 const WAIT=20,AT=[.567,2.07,.37];
 const heart={on:false,left:WAIT};window.heart=heart;window.heartGlow=0;
-const duration=()=>5+.25*lvl('heart');
+const duration=()=>10+.25*lvl('heart');
 function chime(f){if(!ac||muted)return;const t=ac.currentTime;f.forEach((v,i)=>tone(t+i*.08,'sine',v,v*1.01,.35,.3))}
 let prev=performance.now(),spark=0;
 setInterval(()=>{const t=performance.now(),dt=Math.min(.25,(t-prev)/1000);prev=t;
@@ -964,21 +979,21 @@ setInterval(()=>{const t=performance.now(),dt=Math.min(.25,(t-prev)/1000);prev=t
 /* ---------- coins: 1 per hit, x2 only for the glowing heart ---------- */
 let streak=0,until=0,windowMs=1300;
 window.comboKeep=()=>{if(streak)until=performance.now()+windowMs};
-function comboHit(){const t=performance.now();windowMs=1300+100*lvl('combo');streak=t<until?streak+1:1;until=t+windowMs;if(window.onCombo)onCombo(streak);onDaily('combo',streak)}
+function comboHit(){const t=performance.now();windowMs=1300;streak=t<until?streak+1:1;until=t+windowMs;if(window.onCombo)onCombo(streak);onDaily('combo',streak)}
 let presses=0;
-window.onSpace=()=>{comboHit();if(++presses%2)return;earn(100);changed();window.onPoint(false,1)};
+window.onSpace=()=>{comboHit();if(++presses%2)return;earn(100,comboPct());changed();window.onPoint(false,1)};
 window.onReward=(onHeart,x,y,p,n)=>{
  comboHit();
  const bonus=onHeart&&heart.on;
- const gain=earn((100+lvl('slap'))*(bonus?2:1));changed();
+ const gain=earn((100+lvl('slap'))*(bonus?2:1),comboPct());changed();
  if(bonus){onDaily('heart',1);heart.on=false;heart.left=WAIT;window.heartGlow=0;chime([784,1047,1319,1568]);popup('X2! +'+gain+' 🪙',x,y-48,true);
   for(let i=0;i<30;i++){const a=i/30*Math.PI*2;emit(add(p,mul(n,.2)),[Math.cos(a)*rnd(2,3.5),Math.sin(a)*rnd(2,3.5),rnd(-.3,1)],i%2?[1,.25,.65]:[1,.7,.9],rnd(.18,.34),rnd(.35,.7),3)}}};
 const bar=$('combo').querySelector('i');
 setInterval(()=>{if(window.frozen){until+=60;return}const left=until-performance.now();if(left<=0)streak=0;
- $('combo').classList.toggle('show',streak>1);if(streak>1){$('combo').firstChild.textContent='КОМБО '+streak;bar.style.transform='scaleX('+clamp(left/windowMs,0,1)+')'}},60);
+ $('combo').classList.toggle('show',streak>1);if(streak>1){$('combo').firstChild.textContent='КОМБО '+streak+(comboPct()?' · +'+comboPct()+'% 🪙':'');bar.style.transform='scaleX('+clamp(left/windowMs,0,1)+')'}},60);
 /* ---------- cursors (their panel is in another block) ---------- */
-window.coinCount=coins;window.cursorLevel=()=>lvl('cursor_level');
-window.buyCursor=(i,cost)=>{if(lvl('cursor_level')!==i||coins()<cost)return false;P.delta-=cost;P.upgrades.cursor_level=i+1;if(uid)P.bought.cursor_level++;changed();onDaily('buy',1);audio();chime([660,990,1320]);buzz(40);save().catch(()=>{});return true};
+window.coinCount=coins;window.hasCursor=i=>!!lvl('cur_'+CURS[i]);
+window.buyCursor=(i,cost)=>{const id='cur_'+CURS[i];if(lvl(id)||coins()<cost)return false;P.delta-=cost;P.upgrades[id]=1;if(uid)P.bought[id]=1;changed();onDaily('buy',1);audio();chime([660,990,1320]);buzz(40);save().catch(()=>{});return true};
 /* passive coins are saved by the 8 s timer, to avoid a request every few seconds */
 window.passiveCoin=()=>{earn(100+lvl('slap'));write();draw()};
 /* ---------- shop ---------- */
@@ -1058,7 +1073,7 @@ window.showPhrase=(zone,tier,x,y)=>{
 window.onPhrase=(zone,x,y)=>{if(zone&&!window.frozen)window.showPhrase(zone,roll(),x,y)};
 function freeze(text){
  const box=$('freeze'),line=box.querySelector('span');window.frozen=true;stopInput();
- const locked=['side','left','bar','auth','acc','lb','shop','set','cur','menu','daily','reb'].map($);locked.forEach(e=>e&&(e.inert=true));
+ const locked=['side','left','bar','auth','acc','lb','shop','set','cur','menu','daily','reb','stats'].map($);locked.forEach(e=>e&&(e.inert=true));
  if(document.activeElement)document.activeElement.blur();
  line.textContent=text;line.classList.remove('in');box.classList.add('show');document.body.classList.add('frozen');
  setTimeout(()=>{line.classList.add('in');if(window.playVoice)playVoice(text)},900);
@@ -1084,17 +1099,18 @@ body.frozen .tap{display:none}
 const PERIOD=5,CUR=[{name:'Обычный курсор',n:1,cost:3000,c:'#cfd6ff'},{name:'Золотой курсор',n:3,cost:10000,c:'#ffd21f'},{name:'Алмазный курсор',n:6,cost:35000,c:'#4fe3ff'},{name:'Курсор нищеты',n:20,cost:60000,paw:1,c:'#ff5fb0'}];
 const icon=c=>'<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="16" fill="#1c0638" stroke="'+c+'" stroke-width="2"/><path d="M20 12l28 25-13 1 8 14-8 4-7-15-9 9z" fill="'+c+'" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><path d="M10 14l6 3M14 7l4 6M8 24h7" stroke="'+c+'" stroke-width="3" stroke-linecap="round"/></svg>';
 const num=x=>x.toLocaleString('ru-RU');
-const level=()=>window.cursorLevel?cursorLevel():0,rate=l=>l?CUR[l-1].n:0;
+const own=i=>window.hasCursor?hasCursor(i):false,rate=()=>CUR.reduce((a,c,i)=>a+(own(i)?c.n:0),0);
+const best=()=>[3,2,1,0].find(own);window.cursorInfo=()=>({names:CUR.filter((c,i)=>own(i)).map(c=>c.name.replace(' курсор','').replace('Курсор ','')),rate:rate()});
 /* ---------- shop for cursors: bought in order, all owned cursors work together ---------- */
 const btn=document.createElement('button');btn.className='p';btn.id='curBtn';btn.textContent='🖱 Курсоры';$('left').appendChild(btn);
 const cards=CUR.map((c,i)=>{const d=document.createElement('div');d.className='card';
  d.innerHTML='<div class="top">'+icon(c.c)+'<div class="info"><b></b><small></small></div></div><button></button>';$('curItems').appendChild(d);
- d.querySelector('b').textContent=c.name;d.querySelector('small').textContent=`${c.n} авто-клик${c.n===1?'':c.n<5?'а':'ов'} раз в ${PERIOD} с`;
+ d.querySelector('b').textContent=c.name;d.querySelector('small').textContent=`+${c.n} авто-клик${c.n===1?'':c.n<5?'а':'ов'} раз в ${PERIOD} с`;
  const buy=d.querySelector('button');buy.onclick=()=>{if(c.paw)window.buyPoverty();else if(window.buyCursor(i,c.cost))paint()};return buy});
-function paint(){if(!$('cur').classList.contains('show'))return;const l=level(),have=coinCount();
- $('curBal').textContent='🪙 '+num(have);$('curInfo').textContent=l?`Сейчас: ${rate(l)} кликов за ${PERIOD} с, пока игра открыта`:'Курсоры кликают сами, пока игра открыта';$('curInfo').textContent+=' · 🐾 '+pawCount()+'. Работает только самый старший';
- cards.forEach((b,i)=>{const c=CUR[i];b.disabled=i!==l||have<c.cost||(c.paw&&pawCount()<c.paw);b.className=b.disabled?'':'go';
-  const price='🪙 '+num(c.cost)+(c.paw?' + '+c.paw+' 🐾':'');b.textContent=i<l?'✓ КУПЛЕН':i>l?'🔒 Сначала предыдущий · '+price:'Купить · '+price})}
+function paint(){if(!$('cur').classList.contains('show'))return;const total=rate(),have=coinCount();
+ $('curBal').textContent='🪙 '+num(have);$('curInfo').textContent=`Всего: ${total} авто-кликов за ${PERIOD} с, пока игра открыта · 🐾 ${pawCount()}`;
+ cards.forEach((b,i)=>{const c=CUR[i],has=own(i);b.disabled=has||have<c.cost||(c.paw&&pawCount()<c.paw);b.className=b.disabled?'':'go';
+  b.textContent=has?`✓ КУПЛЕН · даёт +${c.n}`:'Не куплен · 🪙 '+num(c.cost)+(c.paw?' + '+c.paw+' 🐾':'')})}
 const open_=v=>{if(v)for(const o of['auth','acc','lb','shop','set'])$(o).classList.remove('show');$('cur').classList.toggle('show',v);paint()};
 btn.onclick=()=>open_(true);$('curClose').onclick=()=>open_(false);
 /* ---------- auto clicks: coins and score only, no combo, no phrases, not checked by anti-cheat ---------- */
@@ -1116,9 +1132,9 @@ window.wake=()=>{idle.t=0;idle.on=false;idle.wait=15;if(window.hideIdle)hideIdle
 setInterval(()=>{const now=performance.now(),dt=Math.min(.25,(now-prev)/1000);prev=now;
  const away=document.hidden||window.frozen||window.maskMode||window.locked||!window.__ready,menu=!!document.querySelector('.ov.show');
  /* cursors: keep ticking with menus open, but not before the player picked an account or guest */
- const l=level();
- if(!away&&l&&!$('auth').classList.contains('show')){acc+=dt*rate(l)/PERIOD;
-  while(acc>=1){acc--;autoClick(l-1)}}
+ const total=rate();
+ if(!away&&total&&!$('auth').classList.contains('show')){acc+=dt*total/PERIOD;
+  while(acc>=1){acc--;autoClick(best())}}
  if(!away&&!menu){
   if(grabbed)wake();else idle.t+=dt;
   if(idle.t>=idle.wait){let text;do text=IDLE[Math.random()*IDLE.length|0];while(text===idle.last);
@@ -1229,7 +1245,7 @@ btn.onclick=async()=>{
 setInterval(()=>{if(heatOn&&!document.hidden)refresh()},20000);
 /* ---------- menu ---------- */
 const menuBtn=document.createElement('button');menuBtn.className='p';menuBtn.id='menuBtn';menuBtn.textContent='☰ Меню';$('side').prepend(menuBtn);
-const openMenu=v=>{if(v)for(const o of['auth','acc','lb','shop','set','cur','daily','reb'])$(o).classList.remove('show');$('menu').classList.toggle('show',v);
+const openMenu=v=>{if(v)for(const o of['auth','acc','lb','shop','set','cur','daily','reb','stats'])$(o)&&$(o).classList.remove('show');$('menu').classList.toggle('show',v);
  if(v){$('mAcc').textContent=(net.user?'👤 '+net.user.nickname:'👤 Войти в аккаунт')+(window.myStreak&&myStreak()?' · 🔥 '+myStreak():'')+(net.user?' · 🐾 '+pawCount():'');paint();loadGoal()}};
 menuBtn.onclick=()=>openMenu(true);$('menuClose').onclick=()=>openMenu(false);
 const press=(id,target)=>$(id).onclick=()=>{openMenu(false);$(target).click()};
@@ -1260,6 +1276,44 @@ addEventListener('keydown',e=>{if(!pcMode||e.code!=='Space'||typing(e))return;
  if(window.spaceCounted){presses++;paint()}});
 addEventListener('keyup',e=>{if(pcMode&&e.code==='Space'&&!typing(e))e.preventDefault()});
 paint();
+})();
+</script>
+<style>
+#mini{display:block;font-size:10.5px;line-height:1.35;color:#d9c3ff;margin-top:2px}
+#statList{margin-top:8px}
+#statList div{display:flex;justify-content:space-between;gap:12px;padding:8px 10px;margin-top:4px;border-radius:10px;background:#ffffff0d;font-size:13.5px}
+#statList span:last-child{color:#ffd21f;text-align:right}
+</style>
+<div class="ov" id="stats"><div class="box">
+ <div class="head"><h2>📊 Показатели</h2><button id="statsClose">✕</button></div>
+ <div id="statList"></div>
+</div></div>
+<script>
+'use strict';
+(()=>{
+const num=x=>x.toLocaleString('ru-RU');
+const mini=document.createElement('span');mini.id='mini';$('cnt').appendChild(mini);
+const b=document.createElement('button');b.id='mStats';b.textContent='📊 Мои показатели';$('menuList').prepend(b);
+b.onclick=()=>{$('menu').classList.remove('show');$('stats').classList.add('show');draw()};
+$('statsClose').onclick=()=>$('stats').classList.remove('show');
+let last='';
+function draw(){
+ const s=window.gameStats(),x=s.mult;
+ /* compact lines under the counter */
+ const top=s.account?`♻️ ${s.rebirths} · ×${num(x)} · 🐾 ${s.paws}\nцикл ${num(s.run)}${s.need?' / '+num(s.need):''}`:'';
+ const buffs=[s.x2score&&'×2 очки',s.x2coins&&'×2 монеты',s.comboPct&&'комбо +'+s.comboPct+'%'].filter(Boolean).join(' · ');
+ const text=[top,buffs].filter(Boolean).join('\n');if(mini.textContent!==text){mini.style.whiteSpace='pre';mini.textContent=text}
+ if(!$('stats').classList.contains('show'))return;
+ const rows=[['🪙 Монеты',num(s.coins)],['🏆 Очки всего',num(s.score)],
+  ['🔁 Очки цикла',s.account?num(s.run)+(s.need?' из '+num(s.need):' (максимум перерождений)'):'нужен аккаунт'],
+  ['🐾 Лапки фембоя',num(s.paws)],['♻️ Перерождения',s.rebirths+' · множитель ×'+num(x)],
+  ['⚡ Комбо сейчас / рекорд',num(s.combo)+' / '+num(s.maxCombo)],['🔥 Стрик, дней',num(s.streak)],
+  ['🖱 Курсоры',s.cursors.length?s.cursors.join(', '):'нет'],['⏱ Автокликов за 5 с',num(s.rate)],
+  ['✖️2 Очки',s.x2score?'активно':'нет'],['✖️2 Монеты',s.x2coins?'активно':'нет'],['📈 Комбо-бонус к монетам','+'+s.comboPct+'%'],
+  ['💾 Не сохранено',!s.account?'гость: всё на этом телефоне':s.unsentScore||s.unsentCoins?`очки ${num(s.unsentScore)}, монеты ${num(s.unsentCoins)}`:'всё сохранено']];
+ const key=JSON.stringify(rows);if(key===last)return;last=key;const list=$('statList');list.textContent='';
+ for(const[k,v]of rows){const d=document.createElement('div'),a=document.createElement('span'),c=document.createElement('span');a.textContent=k;c.textContent=v;d.append(a,c);list.appendChild(d)}}
+setInterval(draw,250);
 })();
 </script>
 <style>
