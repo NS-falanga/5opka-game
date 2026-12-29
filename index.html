@@ -680,6 +680,7 @@ for(const[id,m]of[['tabScore','score'],['tabCombo','combo']])$(id).onclick=()=>{
 setInterval(()=>{if(!document.hidden&&Date.now()>=nextLoad)loadTop();
  const left=Math.max(0,Math.ceil((nextLoad-Date.now())/1000));
  $('upd').textContent=(lastLoad?'Обновлено '+Math.round((Date.now()-lastLoad)/1000)+' сек назад · ':'')+'следующее обновление через '+left+' сек'},1000);
+window.reloadTop=loadTop;
 /* ---------- UI ---------- */
 function setMode(m){mode=m;const up=m==='up';$('tabIn').classList.toggle('on',!up);$('tabUp').classList.toggle('on',up);$('nick').hidden=!up;
  $('pass').autocomplete=up?'new-password':'current-password';$('submit').textContent=up?'Зарегистрироваться':'Войти';$('msg').textContent=''}
@@ -1359,7 +1360,7 @@ body.mask #badges,body.mask #gift,body.mask #ver{display:none}
 <div id="badges"></div><button id="gift"></button><div id="ver"></div>
 <script>
 'use strict';
-const VERSION='v1.12';
+const VERSION='v1.13';
 (()=>{
 $('ver').textContent=VERSION;
 window.EVENT_TYPES={gold_rush:'🪙 Монеты ×2',score_boom:'🏆 Очки ×2',heart_storm:'💗 Шторм сердечек',combo_frenzy:'⚡ Комбо не сгорает',phrase_rain:'💬 Дождь фраз',
@@ -1440,6 +1441,7 @@ const uidOf=p=>p.user_id||p.id;
 const failed=r=>{if(Array.isArray(r))r=r[0];if(r===false||(r&&(r.error||r.success===false)))throw new Error(r&&r.error||'сервер отказал');return r};
 /* ---------- players ---------- */
 const NUMS=[['score','Очки'],['run_score','Очки цикла'],['coins','Монеты'],['paws','Лапки'],['rebirths','Ребёрсы'],['streak','Стрик'],['max_combo','Макс. комбо']];
+const UPS=[['combo','Комбо-мастер',50],['slap','Сочный шлепок',50],['heart','Долгое сердечко',50],['x2score','X2 очки',1],['x2coins','X2 монеты',1],['stretch','Растяжка',20]];
 let query='',found=[];
 async function search(){const r=await rpcAny('admin_search_player',[query],[['p_query'],['query'],['p_search'],['search'],['p_text'],['q']]);found=rows(r);
  if(player)player=found.find(p=>uidOf(p)===uidOf(player))||player}
@@ -1450,19 +1452,33 @@ function playersTab(box,prefixOnly){
  if(!player)return;
  box.appendChild(el('div','it',`${player.nickname} · ${player.email||'почта не пришла'} · титул: ${player.title||'нет'}`));
  if(prefixOnly)return prefixControls(box);
- const fields={},step=el('select');for(const v of[1,10,100,1000,10000,100000]){const o=el('option','',`шаг +/− ${v}`);o.value=v;step.appendChild(o)}step.value=100;box.appendChild(step);
- for(const[k,name]of NUMS){const d=el('div','f'),i=el('input');i.type='number';i.value=player[k]??0;fields[k]=i;
-  const bump=s=>()=>{i.value=(+i.value||0)+s*+step.value};d.appendChild(el('label','',name));btn(d,'−',bump(-1));d.appendChild(i);btn(d,'+',bump(1));box.appendChild(d)}
+ const step=el('select');for(const v of[1,10,100,1000,10000,100000]){const o=el('option','',`шаг +/− ${v}`);o.value=v;step.appendChild(o)}step.value=100;box.appendChild(step);
+ const fields={},deltas=[];
+ /* one row: − [delta] + and a preview; the result never goes below 0 or above max */
+ const row=(label,now,max,byOne)=>{const d=el('div','f'),i=el('input'),view=el('div');i.type='number';i.placeholder='Прибавить/убавить';view.style.cssText='font-size:12px;opacity:.75';
+  const get=()=>Math.max(0,Math.min(max,now+Math.trunc(+i.value||0)))-now;
+  const show=()=>view.textContent=get()?`было ${now} → станет ${now+get()}`:`сейчас ${now}`;
+  const bump=sign=>()=>{i.value=(+i.value||0)+sign*(byOne?1:+step.value);show()};
+  d.appendChild(el('label','',label));btn(d,'−',bump(-1));d.appendChild(i);btn(d,'+',bump(1));i.oninput=show;show();box.append(d,view);deltas.push(i);return get};
+ const nums=NUMS.map(([k,name])=>[k,row(name,+player[k]||0,Infinity)]);
  for(const[k,name]of[['title','Титул'],['title_color','Цвет титула']]){const d=el('div','f'),i=el('input');i.value=player[k]||'';fields[k]=i;d.appendChild(el('label','',name));d.appendChild(i);box.appendChild(d)}
- box.appendChild(el('h3','','Прокачка (upgrades)'));const up=el('textarea');up.value=JSON.stringify(player.upgrades||{});box.appendChild(up);
- const update=async patch=>{failed(await rpcAny('admin_update_player',[uidOf(player),patch],[['p_user_id','patch'],['p_user_id','p_patch'],['user_id','patch']]));
-  Object.assign(player,patch);await search().catch(()=>{});say('✓ Сохранено');draw()};
- btn(box,'💾 Применить изменения',async()=>{const patch={};
-  for(const[k]of NUMS)if(+fields[k].value!==+(player[k]??0))patch[k]=Math.trunc(+fields[k].value||0);
+ box.appendChild(el('h3','','Прокачка (уровни)'));
+ const ups=UPS.map(([k,name,max])=>[k,row(name,+(player.upgrades||{})[k]||0,max,true)]);
+ /* the player may be the admin himself: save local progress first, then take the new values */
+ const done=async fn=>{if(uidOf(player)===(net.user&&net.user.user_id))await window.withProfile(fn);else await fn();
+  await search().catch(()=>{});window.reloadTop();say('✓ Сохранено');draw()};
+ const update=patch=>done(async()=>{failed(await rpcAny('admin_update_player',[uidOf(player),patch],[['p_user_id','patch'],['p_user_id','p_patch'],['user_id','patch']]))});
+ btn(box,'💾 Применить изменения',async()=>{const p={},u={},patch={};
+  for(const[k,get]of nums)if(get())p[k]=get();
+  for(const[k,get]of ups)if(get())u[k]=get();
+  if(Object.keys(u).length)p.upgrades=u;
   for(const k of['title','title_color'])if(fields[k].value!==(player[k]||''))patch[k]=fields[k].value;
-  let u;try{u=JSON.parse(up.value||'{}')}catch(_){throw new Error('в прокачке неправильный JSON')}
-  if(JSON.stringify(u)!==JSON.stringify(player.upgrades||{}))patch.upgrades=u;
-  if(!Object.keys(patch).length)return say('Нечего менять');await update(patch)},'go');
+  const hasD=Object.keys(p).length,hasT=Object.keys(patch).length;
+  if(!hasD&&!hasT)return say('Нечего менять');
+  await done(async()=>{
+   if(hasD){failed(await net.authed('/rest/v1/rpc/admin_adjust_player',{method:'POST',body:{p_user_id:uidOf(player),p_deltas:p}}));for(const i of deltas)i.value=''}
+   if(hasT)failed(await rpcAny('admin_update_player',[uidOf(player),patch],[['p_user_id','patch'],['p_user_id','p_patch'],['user_id','patch']]))})},'go');
+ btn(box,'↺ Сбросить ввод',()=>draw());
  btn(box,'🖱 Выдать все курсоры',()=>update({upgrades:{...(player.upgrades||{}),cursors:{basic:true,gold:true,diamond:true,poverty:true}}}));
  sure(box,'🧹 Очистить прокачку',()=>update({upgrades:{}}));
  sure(box,'🗑 Удалить игрока',async()=>{failed(await rpcAny('admin_delete_player',[uidOf(player)],[['p_user_id'],['user_id'],['p_id']]));
@@ -1473,8 +1489,8 @@ function prefixControls(box){
  const grid=el('div','sw');box.appendChild(grid);
  for(const c of COLORS){const b=el('button',c===color?'on':'');b.type='button';b.style.background=c;b.title=b.ariaLabel=c;b.onclick=()=>{color=c;for(const x of grid.children)x.className=x===b?'on':'';sample.style.color=c};grid.appendChild(b)}
  const sample=el('div','it','Пример: '+(text.value||'префикс'));sample.style.color=color;text.oninput=()=>sample.textContent='Пример: '+(text.value||'префикс');box.appendChild(sample);
- const grant=async title=>{failed(await rpcAny('admin_grant_title',[uidOf(player),title,color],[['p_user_id','p_title','p_color'],['p_user_id','p_title','p_title_color'],['p_user_id','title','color'],['user_id','title','color']]));
-  player.title=title;say(title?'✓ Префикс выдан':'✓ Префикс снят');draw()};
+ const grant=async title=>{failed(await net.authed('/rest/v1/rpc/admin_grant_title',{method:'POST',body:{p_user_id:uidOf(player),p_title:title,p_color:color}}));
+  player.title=title;player.title_color=color;await search().catch(()=>{});if(uidOf(player)===net.user.user_id)await window.withProfile(()=>{}).catch(()=>{});window.reloadTop();say(title?'✓ Префикс выдан':'✓ Префикс снят');draw()};
  btn(box,'🎖 Выдать',()=>{const t=text.value.trim();if(!t)return say('Введите текст префикса');return grant(t)},'go');
  btn(box,'✖ Снять',()=>grant(''))}
 /* ---------- events ---------- */
@@ -1482,14 +1498,18 @@ let pick_='random';
 function eventsTab(box){
  const active=activeEvents();box.appendChild(el('h3','',`Активные: ${active.length}`));
  for(const e of active){const d=el('div','it',`#${e.id} · ${EVENT_TYPES[e.event_type]||e.event_type} · осталось ${timeLeft(e)}`);box.appendChild(d);
-  btn(d,'⏹ Остановить',async()=>{failed(await rpcAny('admin_stop_event',[e.id],IDS));await reloadEvents();say('✓ Остановлен');draw()})}
+  btn(d,'⏹ Остановить',async()=>{failed(await rpcAny('admin_stop_event',[e.id],[['p_id']]));await reloadEvents();say('✓ Остановлен');draw()})}
  const s=el('select');for(const[v,n]of[['random','🎲 Случайный из 10'],...Object.entries(EVENT_TYPES)]){const o=el('option','',n);o.value=v;s.appendChild(o)}s.value=pick_;s.onchange=()=>pick_=s.value;box.appendChild(s);
  let warned=false;
  btn(box,'🎉 Устроить ивент (2 часа)',async()=>{
   if(activeEvents().length>=2&&!warned){warned=true;return say('Уже идут '+activeEvents().length+' ивента. Нажмите ещё раз, чтобы добавить.')}
   const keys=Object.keys(EVENT_TYPES),type=pick_==='random'?keys[Math.random()*keys.length|0]:pick_;
   failed(await rpcAny('admin_start_event',[type],[['p_event_type'],['p_type'],['event_type'],['p_event']]));await reloadEvents();say('✓ Запущен: '+EVENT_TYPES[type]);draw()},'go');
- sure(box,'⛔ Остановить все',async()=>{failed(await rpcAny('admin_stop_all_events',[],[[]]));await reloadEvents();say('✓ Все остановлены');draw()})}
+ sure(box,'⛔ Остановить все',async()=>{
+  try{failed(await rpcAny('admin_stop_all_events',[],[[]]))}
+  catch(e){if(!/WHERE clause/i.test(e.message))throw e; /* broken SQL function: stop them one by one */
+   for(const x of activeEvents())failed(await rpcAny('admin_stop_event',[x.id],[['p_id']]))}
+  await reloadEvents();say('✓ Все остановлены');draw()})}
 /* ---------- shared goal ---------- */
 async function globalTab(box){
  const cur=input(box,'number','current_hits'),goal=input(box,'number','goal_hits');
