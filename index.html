@@ -243,7 +243,7 @@ const LM=(()=>{const f=norm([-.45,.75,.65]),r=norm(cross([0,1,0],f)),u=cross(f,r
  const v=[r[0],u[0],f[0],0,r[1],u[1],f[1],0,r[2],u[2],f[2],0,-dot(r,e),-dot(u,e),-dot(f,e),1];
  return mm([1/4.8,0,0,0,0,1/4.8,0,0,0,0,-2/19,0,0,0,-21/19,1],v)})();
 /* ---------- global heat map: squares of 0.14 units in rest coordinates ---------- */
-let heatOn=false;const horror={pale:0,drip:0,dim:1};const heatId=c=>c.map(v=>Math.floor(v/.14)).join('_');
+window.ev=window.ev||(()=>false);let heatOn=false;const horror={pale:0,drip:0,dim:1};const heatId=c=>c.map(v=>Math.floor(v/.14)).join('_');
 const heatTex=gl.createTexture();gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_3D,heatTex);gl.texStorage3D(gl.TEXTURE_3D,1,gl.R8,32,56,16);
 gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);gl.activeTexture(gl.TEXTURE0);
 function heatUpload(map){const data=new Uint8Array(32*56*16);let max=0;for(const k in map)max=Math.max(max,map[k]);
@@ -524,6 +524,8 @@ input:focus{border-color:#ffd21f;box-shadow:0 0 12px #ffb30088}
  <div class="head"><h2 id="accName"></h2><button id="accClose">✕</button></div>
  <div class="msg" id="accMsg"></div>
  <button class="go" id="saveNow">Сохранить сейчас</button>
+ <button id="pwBtn">🔑 Сменить пароль</button>
+ <div id="pwBox" hidden><input id="pwOld" type="password" placeholder="Старый пароль" autocomplete="current-password"><input id="pwNew" type="password" placeholder="Новый пароль (от 6 символов)" autocomplete="new-password"><button class="go" id="pwSave">Сохранить новый пароль</button></div>
  <button id="logout">Выйти</button>
 </div></div>
 <div class="ov" id="lb"><div class="box">
@@ -548,7 +550,7 @@ async function http(path,{method='GET',body,token,prefer,keepalive}={}){
  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),12000);
  try{const r=await fetch(URL_+path,{method,headers:h,body:body&&JSON.stringify(body),signal:ctl.signal,keepalive});
   const text=await r.text();let data=null;try{data=text?JSON.parse(text):null}catch(_){}
-  if(!r.ok){const e=new Error((data&&(data.msg||data.message||data.error_description||data.error))||'HTTP '+r.status);e.status=r.status;e.code=data&&(data.error_code||data.code);throw e}
+  if(!r.ok){const e=new Error((data&&(data.msg||data.message||data.error_description||data.error))||'HTTP '+r.status);e.status=r.status;e.hint=data&&data.hint;e.code=data&&(data.error_code||data.code);throw e}
   return data}finally{clearTimeout(timer)}}
 /* ---------- local storage of the score ---------- */
 const GUEST='5opka_guest',RATE=12,CAP=600;
@@ -566,7 +568,7 @@ let guestCarry=0;
 const mult=()=>window.rebirthMult?rebirthMult():1;
 window.onPoint=(lazy,fixed)=>{const who=S&&P?P:null,units=(fixed||(window.scoreMult?scoreMult():1))*Math.round(mult()*100)+(who?who.sf||0:guestCarry),k=Math.floor(units/100);
  if(who)who.sf=units%100;else guestCarry=units%100;if(S&&P){P.pending+=k;writeP();if(!lazy)schedule()}else{guest+=k;try{localStorage.setItem(GUEST,guest)}catch(_){}}label()};
-function toSession(d,nick){const u=d.user;return{access_token:d.access_token,refresh_token:d.refresh_token,user_id:u.id,
+function toSession(d,nick){const u=d.user;return{access_token:d.access_token,refresh_token:d.refresh_token,user_id:u.id,email:u.email||'',
  nickname:(u.user_metadata&&u.user_metadata.nickname)||nick||(u.email||'Игрок').split('@')[0].slice(0,20),expires_at:Date.now()+(d.expires_in||3600)*1000}}
 /* one refresh at a time: Supabase rotates refresh tokens */
 function refresh(){if(!refreshing)refreshing=(async()=>{const old=S;try{const d=await http('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:old.refresh_token}});
@@ -583,11 +585,14 @@ function human(e){const t=((e.code||'')+' '+e.message).toLowerCase();
  if(t.includes('already')&&t.includes('regist'))return'Такой email уже зарегистрирован. Откройте вкладку «Вход».';
  if(t.includes('weak')||t.includes('password should'))return'Слишком простой пароль, придумайте длиннее.';
  if(t.includes('invalid api key'))return'Supabase отклонил ключ проекта (Invalid API key). Проверьте ключ в Settings → API Keys.';
+ if(t.includes('duplicate')||t.includes('unique')||t.includes('23505'))return'Ник занят.';
+ if(t.includes('database error saving'))return'Ник занят или содержит недопустимые символы.';
+ if(t.includes('should be different'))return'Новый пароль должен отличаться от старого.';
  if(e.status===429)return'Слишком много попыток. Подождите пару минут.';
  return'Ошибка: '+e.message}
 /* ---------- session ---------- */
 function ui(){$('accBtn').textContent=S?'👤 '+S.nickname:'👤 Войти';label();if(window.onAccount)onAccount();if(window.onAccountGoal)onAccountGoal()}
-const show=id=>{for(const o of['auth','acc','lb','shop','set','cur','menu','daily','reb','stats'])if($(o))$(o).classList.toggle('show',o===id)};
+const show=id=>{for(const o of['auth','acc','lb','shop','set','cur','menu','daily','reb','stats','adm'])if($(o))$(o).classList.toggle('show',o===id)};
 function expired(){writeP();S=null;P=null;store();ui();show('auth');$('msg').textContent='Сессия истекла, войдите снова.'}
 function enter(session){S=session;P=readP(S.user_id);budget=120;store();ui();show(null);save().catch(()=>{})}
 function asGuest(){S=null;P=null;ui()}
@@ -613,7 +618,9 @@ async function sync(){
   const w=wallet(p);if(!w){schedule();return} /* the profile isn't loaded yet */
   if(!p.known||p.flight||Date.now()-checked>30000){
    const row=(await authed('/rest/v1/leaderboard?select=score,nickname,updated_at,max_combo&user_id=eq.'+p.id))[0];
-   if(!row)await authed('/rest/v1/leaderboard?on_conflict=user_id',{method:'POST',prefer:'resolution=ignore-duplicates,return=minimal',body:{user_id:p.id,nickname:s.nickname,score:0}});
+   if(!row){let nick=(s.nickname||'').replace(/[^A-Za-zА-Яа-яЁё0-9_]/g,'_').slice(0,20);if(nick.length<2)nick='Игрок';
+    const make=n=>authed('/rest/v1/leaderboard?on_conflict=user_id',{method:'POST',prefer:'resolution=ignore-duplicates,return=minimal',body:{user_id:p.id,nickname:n,score:0}});
+    try{await make(nick)}catch(e){if(e.status!==409&&e.status!==400)throw e;nick=nick.slice(0,15)+'_'+(1000+Math.random()*9000|0);await make(nick)}s.nickname=nick}
    const bank=(await authed('/rest/v1/profiles?select=coins&user_id=eq.'+p.id))[0];
    if(P!==p)return;
    const score=row&&row.score||0,coins=bank&&bank.coins||0,f=p.flight;
@@ -622,7 +629,8 @@ async function sync(){
     else if(score===f.bs+f.s&&coins===f.bc+f.c){p.pending=Math.max(0,p.pending-f.s);w.commit(p.id,f.c,coins)}
     p.flight=null}
    p.base=score;w.server(p.id,coins);p.known=true;checked=Date.now();
-   p.comboSent=row&&row.max_combo||0;p.combo=Math.max(p.combo,p.comboSent);if(p.combo>p.comboSent)scheduleCombo();
+   /* follow the server, also downwards (admin edits), unless a new local record is still unsent */
+   const unsentCombo=p.combo>p.comboSent;p.comboSent=row&&row.max_combo||0;p.combo=unsentCombo?Math.max(p.combo,p.comboSent):p.comboSent;if(p.combo>p.comboSent)scheduleCombo();
    if(row&&row.nickname)s.nickname=row.nickname;writeP(p);store()}
   const f=prepare(p,w);if(!f)return;
   try{apply(p,w,f,await rpc(f))}catch(e){failed(p,e)}
@@ -658,13 +666,13 @@ function renderTop(){const list=$('list');list.textContent='';
  if($('rebBtn'))$('rebBtn').hidden=top!=='score';
  $('mine').textContent=top==='combo'?'Ваш рекорд комбо: '+myCombo():'';
  if(!rows)return;const field=top==='score'?'score':'max_combo';
- rows.forEach((r,i)=>{const li=el('li',S&&r.user_id===S.user_id?'me':'');const who=el('span','who');who.append(el('b','',r.nickname||'Без имени'));if(r.title)who.append(el('i','title',r.title));if(r.streak>0)who.append(el('i','','🔥 '+r.streak));if(r.rebirths>0)who.append(el('i','','♻️ '+r.rebirths));li.append(el('span','',['🥇','🥈','🥉'][i]||i+1+'.'),who,el('span','',(top==='combo'?'×':'')+r[field]));list.appendChild(li)});
+ rows.forEach((r,i)=>{const li=el('li',S&&r.user_id===S.user_id?'me':'');const who=el('span','who');who.append(el('b','',r.nickname||'Без имени'));if(r.title){const t=el('i','title',r.title);if(/^#[0-9a-f]{6}$/i.test(r.title_color||''))t.style.color=r.title_color;who.append(t)}if(r.streak>0)who.append(el('i','','🔥 '+r.streak));if(r.rebirths>0)who.append(el('i','','♻️ '+r.rebirths));li.append(el('span','',['🥇','🥈','🥉'][i]||i+1+'.'),who,el('span','',(top==='combo'?'×':'')+r[field]));list.appendChild(li)});
  if(!rows.length)list.appendChild(el('li','','Пока пусто. Будьте первым!'))}
 async function loadTop(){
  if(loadingTop)return;loadingTop=true;const which=top;nextLoad=Date.now()+PERIOD;$('lbRefresh').disabled=true;$('lbMsg').textContent=rows?'':'Загрузка…';
  try{await save().catch(()=>{});await saveCombo().catch(()=>{});
   /* user_id is read only to highlight your own row */
-  const q='/rest/v1/leaderboard?select=user_id,nickname,score,max_combo,streak,rebirths,title,updated_at&limit=50&'+(which==='score'?'order=score.desc':'max_combo=gt.0&order=max_combo.desc');
+  const q='/rest/v1/leaderboard?select=user_id,nickname,score,max_combo,streak,rebirths,title,title_color,updated_at&limit=50&'+(which==='score'?'order=score.desc':'max_combo=gt.0&order=max_combo.desc');
   const got=S?await authed(q):await http(q);if(which===top){rows=got;lastLoad=Date.now();$('lbMsg').textContent='';renderTop()}}
  catch(e){$('lbMsg').textContent='Не удалось обновить таблицу. '+human(e)}
  finally{loadingTop=false;$('lbRefresh').disabled=false;if(which!==top)loadTop()}}
@@ -679,7 +687,12 @@ $('tabIn').onclick=()=>setMode('in');$('tabUp').onclick=()=>setMode('up');
 $('form').onsubmit=async e=>{e.preventDefault();const email=$('email').value.trim(),password=$('pass').value,nickname=$('nick').value.trim(),msg=$('msg');
  if(!/^\S+@\S+\.\S+$/.test(email))return msg.textContent='Введите правильный email.';
  if(password.length<6)return msg.textContent='Пароль — минимум 6 символов.';
- if(mode==='up'&&(nickname.length<2||nickname.length>20))return msg.textContent='Никнейм — от 2 до 20 символов.';
+ if(mode==='up'&&!/^[A-Za-zА-Яа-яЁё0-9_]{2,20}$/.test(nickname))return msg.textContent='Никнейм: 2–20 символов, только буквы, цифры и _ (без пробелов и эмодзи).';
+ if(mode==='up'){$('submit').disabled=true;msg.textContent='Проверяю ник…';
+  try{let free=await window.rpcAny('is_nickname_available',[nickname],[['p_nickname'],['nickname'],['p_nick'],['nick'],['p_name'],['name']]);
+   if(Array.isArray(free))free=free[0];if(free&&typeof free==='object')free=Object.values(free)[0];
+   if(free===false){$('submit').disabled=false;return msg.textContent='Ник занят.'}}
+  catch(err){if(err.code!=='PGRST202'&&err.status!==404){$('submit').disabled=false;return msg.textContent=human(err)}} /* no function: the unique index still guards */}
  $('submit').disabled=true;msg.textContent='Подождите…';
  try{const d=mode==='up'?await http('/auth/v1/signup',{method:'POST',body:{email,password,data:{nickname}}})
     :await http('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}});
@@ -694,13 +707,24 @@ $('saveNow').onclick=async()=>{$('accMsg').textContent='Сохраняю…';try
 $('logout').onclick=async()=>{$('logout').disabled=true;await save().catch(()=>{});
  if(S){const t=S.access_token;S=null;store();http('/auth/v1/logout?scope=local',{method:'POST',token:t}).catch(()=>{})}
  asGuest();$('logout').disabled=false;setMode('in');show('auth')};
+$('pwBtn').onclick=()=>{$('pwBox').hidden=!$('pwBox').hidden;$('pwOld').value=$('pwNew').value='';$('accMsg').textContent=''};
+$('pwSave').onclick=async()=>{const old=$('pwOld').value,next=$('pwNew').value,msg=$('accMsg');
+ if(!S)return;if(!old)return msg.textContent='Введите старый пароль.';if(next.length<6)return msg.textContent='Новый пароль — минимум 6 символов.';
+ $('pwSave').disabled=true;msg.textContent='Проверяю…';
+ try{if(!S.email){const u=await authed('/auth/v1/user');S.email=u.email;store()}
+  let d;try{d=await http('/auth/v1/token?grant_type=password',{method:'POST',body:{email:S.email,password:old}})}
+  catch(e){return msg.textContent=e.status===400?'Старый пароль неверный.':human(e)}
+  if(d.user.id!==S.user_id)return;S=Object.assign(toSession(d,S.nickname),{nickname:S.nickname});store();
+  await http('/auth/v1/user',{method:'PUT',token:S.access_token,body:{password:next}});
+  $('pwBox').hidden=true;msg.textContent='✓ Пароль изменён.'}
+ catch(e){msg.textContent=human(e)}finally{$('pwSave').disabled=false;$('pwOld').value=$('pwNew').value=''}};
 $('lbBtn').onclick=()=>{show('lb');renderTop();loadTop()};
 $('lbRefresh').onclick=loadTop;
 /* ---------- start: auto-login ---------- */
 (async()=>{let saved=null;try{saved=JSON.parse(localStorage.getItem(STORE))}catch(_){}
  if(!saved||!saved.access_token){ui();return show('auth')}
  S=saved;P=readP(S.user_id);ui();
- try{await authed('/auth/v1/user');await save()}
+ try{const u=await authed('/auth/v1/user');if(S&&u&&u.email){S.email=u.email;store();ui()}await save()}
  catch(e){if(S){if(e.status===401||e.status===403){expired()}else popup('Нет связи: сохраню позже',innerWidth/2,innerHeight/2)}}})();
 })();
 </script>
@@ -767,7 +791,8 @@ const ICONS={
  x2score:svg('<path d="M32 6l7 8 11-1 1 11 8 8-8 8-1 11-11-1-7 8-7-8-11 1-1-11-8-8 8-8 1-11 11 1z" fill="#ffd21f" stroke="#ff8a12" stroke-width="3" stroke-linejoin="round"/><text x="32" y="41" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="900" font-size="24" fill="#2a0c52">×2</text>')};
 const num=x=>x.toLocaleString('ru-RU');
 const ITEMS=[
- {id:'stretch',name:'Сила растяжения',max:20,desc:l=>`Уровень ${l}/20: +5% за уровень. Сейчас +${5*l}%`},
+ {id:'stretch',max:20,hidden:true},
+ {id:'combo',name:'Комбо-мастер',max:50,desc:l=>`+0,1 с к окну комбо за уровень. Окно ${num(1.3+l/10)} с`},
  {id:'slap',name:'Сочный шлепок',max:50,desc:l=>`+1% к монетам за уровень. Сейчас +${l}%`},
  {id:'heart',name:'Долгое сердечко',max:50,desc:l=>`+0,25 с свечения за уровень. Светится ${num(10+l/4)} с`},
  {id:'x2score',name:'X2 ОЧКИ',max:1,desc:l=>l?'Включено: очки в таблице лидеров удваиваются':'Удваивает очки в таблице лидеров (не монеты)'},
@@ -783,17 +808,17 @@ const clean=u=>{u=u||{};const old={slap:'juicy',heart:'crit',x2score:'double'},o
   else o[it.id]=clamp(Math.floor(+(u[it.id]??u[old[it.id]]))||0,0,it.max)}
  return o};
 const toServer=up=>{const o={cursors:{}};for(const it of ITEMS){if(it.id.startsWith('cur_')){if(up[it.id])o.cursors[it.id.slice(4)]=true}else o[it.id]=up[it.id]}return o};
-const legacy=u=>!!u&&(u.cursor_level!==undefined||u.combo!==undefined);
+const legacy=u=>!!u&&u.cursor_level!==undefined;
 const zero=()=>clean();
 /* base + delta = coins, upgrades include "bought" = levels not yet on the server, frac = hundredths of a coin */
 function read(k){let v=null;try{v=JSON.parse(localStorage.getItem(k))}catch(_){}
- v=v||{};return{key:k,base:+v.base||0,delta:+v.delta||0,frac:+v.frac||0,upgrades:clean(v.upgrades),bought:clean(v.bought),dirty:!!v.dirty,flight:v.flight||null,seen:0,ready:false,noRow:false,daily:v.daily||null,streak:+v.streak||0,day:v.day||null,lbStreak:null,sent:'',rebirths:+v.rebirths||0,paws:+v.paws||0,title:v.title||'',owned:v.owned||[],run:+v.run||0}}
+ v=v||{};return{key:k,base:+v.base||0,delta:+v.delta||0,frac:+v.frac||0,upgrades:clean(v.upgrades),bought:clean(v.bought),dirty:!!v.dirty,flight:v.flight||null,seen:0,ready:false,noRow:false,daily:v.daily||null,streak:+v.streak||0,day:v.day||null,lbStreak:null,sent:'',rebirths:+v.rebirths||0,paws:+v.paws||0,title:v.title||'',color:v.color||'#FFD700',owned:v.owned||[],run:+v.run||0}}
 let G=read(GUEST),P=G,uid=null,busy=null,timer=0;
 const write=(p=P)=>{try{localStorage.setItem(p.key,JSON.stringify(p))}catch(_){}};
 const coins=()=>P.base+P.delta,lvl=id=>P.upgrades[id];
-window.stretchLevel=()=>lvl('stretch');window.scoreMult=()=>1+lvl('x2score');
+window.stretchLevel=()=>0;window.scoreMult=()=>(1+lvl('x2score'))*(ev('score_boom')?2:1);
 /* ---------- sync with public.profiles ---------- */
-const COLS='/rest/v1/profiles?select=coins,upgrades,daily,streak,last_streak_date,updated_at,rebirths,paws,title,titles_owned,run_score&user_id=eq.';
+const COLS='/rest/v1/profiles?select=coins,upgrades,daily,streak,last_streak_date,updated_at,rebirths,paws,title,title_color,titles_owned,run_score&user_id=eq.';
 function applied(p,f){p.delta-=f.sent;for(const k in p.bought)p.bought[k]=Math.max(0,p.bought[k]-((f.bought||{})[k]||0))}
 function upsert(p,keepalive){
  const f={stamp:new Date().toISOString(),sent:0,bought:{...p.bought}},fresh=p.noRow;p.flight=f;p.dirty=false;write(p);
@@ -835,16 +860,17 @@ window.myStreak=()=>P.streak;
 const lbPatch=body=>net.authed('/rest/v1/leaderboard?user_id=eq.'+uid,{method:'PATCH',prefer:'return=representation',body});
 async function pushStreak(p){if(!uid||P!==p)return;
  if(p.lbStreak!==p.streak){const r=await lbPatch({streak:p.streak});if(r.length)p.lbStreak=p.streak}
- const extra={...(p.rebirths&&{rebirths:p.rebirths}),...(p.title&&{title:p.title})},key=JSON.stringify(extra);
+ const extra={...(p.rebirths&&{rebirths:p.rebirths}),...(p.title&&{title:p.title,title_color:p.color})},key=JSON.stringify(extra);
  if(key!=='{}'&&p.sent!==key){const r=await lbPatch(extra);if(r.length)p.sent=key}}
 /* ---------- rebirths, paws, titles (the server owns them) ---------- */
 const TITLE_NAMES={prefix_bucky:'кривозубый крестьянин'};
 const titleList=v=>(Array.isArray(v)?v:v&&typeof v==='object'?Object.keys(v).filter(k=>v[k]):[]).map(t=>TITLE_NAMES[t]||String(t));
-function adopt(p,row){p.rebirths=+row.rebirths||0;p.paws=+row.paws||0;p.title=row.title||'';p.owned=titleList(row.titles_owned);p.run=+row.run_score||0}
+function adopt(p,row){p.rebirths=+row.rebirths||0;p.paws=+row.paws||0;p.title=row.title||'';p.color=row.title_color||'#FFD700';p.owned=titleList(row.titles_owned);p.run=+row.run_score||0}
 /* base is in hundredths of a coin; combo, x2 and rebirths multiply it. Kept in millionths, so nothing is lost. */
-function earn(base,comboPct=0){P.frac+=base*(100+comboPct)*(100+25*P.rebirths)*(1+lvl('x2coins'));const g=Math.floor(P.frac/1e6);P.frac-=g*1e6;P.delta+=g;return g}
+function earn(base,comboPct=0){P.frac+=base*(100+comboPct)*(100+25*P.rebirths)*(1+lvl('x2coins'))*(ev('gold_rush')?2:1)*(ev('heat_wave')?1.5:1);const g=Math.floor(P.frac/1e6);P.frac-=g*1e6;P.delta+=g;return g}
 const comboPct=()=>Math.floor(streak/100);
 window.rebirthMult=()=>1+.25*P.rebirths;
+window.bonusCoins=n=>{P.delta+=n;changed()};
 window.gameStats=()=>{const c=window.cursorInfo?cursorInfo():{names:[],rate:0},score=+$('n').textContent||0;
  return{account:!!uid,coins:coins(),score,run:uid?runNow():0,need:P.rebirths<MAXR?need(P.rebirths):0,paws:P.paws,rebirths:P.rebirths,mult:1+.25*P.rebirths,
   combo:streak,maxCombo:Math.max(net.combo(),streak),comboPct:comboPct(),streak:P.streak,cursors:c.names,rate:c.rate,x2score:!!lvl('x2score'),x2coins:!!lvl('x2coins'),
@@ -877,7 +903,7 @@ rebBtn.onclick=async()=>{
  if(!P.ready)return say_('Профиль ещё не загружен, проверьте интернет');
  if(P.rebirths>=MAXR)return say_('Это максимум: '+MAXR+' перерождения');
  if(runNow()<need(P.rebirths)){playRebirthRefuseSound();return say_(`Рано! Очки цикла: ${num(runNow())} из ${num(need(P.rebirths))}`)}
- $('rebInfo').textContent=`Перерождение №${P.rebirths+1}: множитель станет ×${num(1+.25*(P.rebirths+1))}, вы получите 1 🐾`;
+ $('rebInfo').textContent=`Перерождение №${P.rebirths+1}: множитель станет ×${num(1+.25*(P.rebirths+1))}, вы получите ${ev('paw_fest')?2:1} 🐾`;
  $('lb').classList.remove('show');$('reb').classList.add('show')};
 $('rebClose').onclick=$('rebNo').onclick=()=>$('reb').classList.remove('show');
 $('rebYes').onclick=async()=>{const before=P.rebirths;$('rebYes').disabled=true;
@@ -907,8 +933,9 @@ prefixCard.innerHTML='<div class="top"><svg viewBox="0 0 64 64"><rect x="2" y="2
 /* profile window: rebirths, paws and the choice of title */
 const prof=document.createElement('div');prof.id='prof';$('saveNow').before(prof);
 let profKey='';
-function drawProfile(){const key=JSON.stringify([uid,P.rebirths,P.paws,P.title,P.owned,runNow()]);if(key===profKey)return;profKey=key;prof.textContent='';if(!uid)return;
+function drawProfile(){const key=JSON.stringify([uid,net.user&&net.user.email,P.rebirths,P.paws,P.title,P.owned,runNow()]);if(key===profKey)return;profKey=key;prof.textContent='';if(!uid)return;
  const line=t=>{const d=document.createElement('div');d.textContent=t;prof.appendChild(d)};
+ if(net.user.email)line('✉️ '+net.user.email);
  line(`♻️ Перерождений: ${P.rebirths} · множитель ×${num(1+.25*P.rebirths)}`);
  line(P.rebirths<MAXR?`Очки цикла: ${num(runNow())} / ${num(need(P.rebirths))}`:'Очки цикла: '+num(runNow()));
  line('🐾 Лапки фембоя: '+P.paws);
@@ -970,7 +997,7 @@ function chime(f){if(!ac||muted)return;const t=ac.currentTime;f.forEach((v,i)=>t
 let prev=performance.now(),spark=0;
 setInterval(()=>{const t=performance.now(),dt=Math.min(.25,(t-prev)/1000);prev=t;
  const paused=window.frozen||window.maskMode||window.locked||document.hidden||!window.__ready||!!document.querySelector('.ov.show');
- if(!paused){heart.left-=dt;if(heart.left<=0){heart.on=!heart.on;heart.left=heart.on?duration():WAIT;
+ if(!paused){if(ev('heart_storm')&&!heart.on)heart.left=Math.min(heart.left,5);heart.left-=dt;if(heart.left<=0){heart.on=!heart.on;heart.left=heart.on?duration():ev('heart_storm')?5:WAIT;
   if(heart.on){heart.pc=!!window.pcMode;chime([988,1319])}
   else if(heart.pc&&window.pcMode){P.delta-=500;changed();buzz(60);if(window.toast)toast('💔 Сердечко пропущено: −500 монет')}}}
  window.heartGlow=heart.on?.75+.25*Math.sin(t/90):0;
@@ -978,18 +1005,21 @@ setInterval(()=>{const t=performance.now(),dt=Math.min(.25,(t-prev)/1000);prev=t
    emit(AT,[0,0,0],[.5,.06,.3],.5,.18,0)}}},60);
 /* ---------- coins: 1 per hit, x2 only for the glowing heart ---------- */
 let streak=0,until=0,windowMs=1300;
+const comboWindow=()=>ev('combo_frenzy')?36e5:1300+100*lvl('combo');
 window.comboKeep=()=>{if(streak)until=performance.now()+windowMs};
-function comboHit(){const t=performance.now();windowMs=1300;streak=t<until?streak+1:1;until=t+windowMs;if(window.onCombo)onCombo(streak);onDaily('combo',streak)}
+function comboHit(){const t=performance.now();windowMs=comboWindow();streak=t<until?streak+1:1;until=t+windowMs;if(window.onCombo)onCombo(streak);onDaily('combo',streak)}
 let presses=0;
 window.onSpace=()=>{comboHit();if(++presses%2)return;earn(100,comboPct());changed();window.onPoint(false,1)};
 window.onReward=(onHeart,x,y,p,n)=>{
  comboHit();
  const bonus=onHeart&&heart.on;
  const gain=earn((100+lvl('slap'))*(bonus?2:1),comboPct());changed();
- if(bonus){onDaily('heart',1);heart.on=false;heart.left=WAIT;window.heartGlow=0;chime([784,1047,1319,1568]);popup('X2! +'+gain+' 🪙',x,y-48,true);
+ if(bonus){onDaily('heart',1);heart.on=false;heart.left=ev('heart_storm')?5:WAIT;window.heartGlow=0;chime([784,1047,1319,1568]);popup('X2! +'+gain+' 🪙',x,y-48,true);
   for(let i=0;i<30;i++){const a=i/30*Math.PI*2;emit(add(p,mul(n,.2)),[Math.cos(a)*rnd(2,3.5),Math.sin(a)*rnd(2,3.5),rnd(-.3,1)],i%2?[1,.25,.65]:[1,.7,.9],rnd(.18,.34),rnd(.35,.7),3)}}};
 const bar=$('combo').querySelector('i');
 setInterval(()=>{if(window.frozen){until+=60;return}const left=until-performance.now();if(left<=0)streak=0;
+ /* when the frenzy ends, the combo gets one normal window */
+ if(!ev('combo_frenzy')&&until-performance.now()>comboWindow())until=performance.now()+(windowMs=comboWindow());
  $('combo').classList.toggle('show',streak>1);if(streak>1){$('combo').firstChild.textContent='КОМБО '+streak+(comboPct()?' · +'+comboPct()+'% 🪙':'');bar.style.transform='scaleX('+clamp(left/windowMs,0,1)+')'}},60);
 /* ---------- cursors (their panel is in another block) ---------- */
 window.coinCount=coins;window.hasCursor=i=>!!lvl('cur_'+CURS[i]);
@@ -1046,7 +1076,8 @@ const PHRASES={
 const CHANCE=[.0002,.02,.1,.2],STYLE=['','pink','plate','thought'],PAUSE=5000,SHOW=[0,2300,1300,1300];
 let active=false;
 /* rarest first, each category has its own roll */
-function roll(){for(let i=0;i<4;i++)if(Math.random()<CHANCE[i])return i;return -1}
+function roll(){const rain=ev('phrase_rain')?5:1,night=ev('scary_night')?10:1,boost=[rain*night,rain,1,1];
+ for(let i=0;i<4;i++)if(Math.random()<CHANCE[i]*boost[i])return i;return -1}
 window.phraseBusy=()=>active||window.frozen;
 let idleEl=null,idleTimer=0;
 window.hideIdle=()=>{if(!idleEl)return;clearTimeout(idleTimer);idleEl.remove();idleEl=null;active=false};
@@ -1063,7 +1094,7 @@ window.showPhrase=(zone,tier,x,y)=>{
  const list=PHRASES[zone][tier],text=list[Math.random()*list.length|0];active=true;shownTier=tier;
  document.querySelectorAll('.pop').forEach(e=>e.remove());
  if(window.onDaily)onDaily('phrases',1);
- if(tier===0){freeze(text);return true}
+ if(tier===0){freeze(text);if(ev('scary_night')&&window.bonusCoins){bonusCoins(1000);if(window.toast)toast('☠️ Страшная ночь: +1000 монет')}return true}
  const e=shown=document.createElement('div');e.className='say '+STYLE[tier];e.textContent=text;document.body.appendChild(e);
  const half=e.offsetWidth/2+10,h=e.offsetHeight;
  e.style.left=clamp(x+40,half,innerWidth-half)+'px';e.style.top=clamp(y-70,96+h/2,innerHeight-150)+'px';
@@ -1073,7 +1104,7 @@ window.showPhrase=(zone,tier,x,y)=>{
 window.onPhrase=(zone,x,y)=>{if(zone&&!window.frozen)window.showPhrase(zone,roll(),x,y)};
 function freeze(text){
  const box=$('freeze'),line=box.querySelector('span');window.frozen=true;stopInput();
- const locked=['side','left','bar','auth','acc','lb','shop','set','cur','menu','daily','reb','stats'].map($);locked.forEach(e=>e&&(e.inert=true));
+ const locked=['side','left','bar','auth','acc','lb','shop','set','cur','menu','daily','reb','stats','adm'].map($);locked.forEach(e=>e&&(e.inert=true));
  if(document.activeElement)document.activeElement.blur();
  line.textContent=text;line.classList.remove('in');box.classList.add('show');document.body.classList.add('frozen');
  setTimeout(()=>{line.classList.add('in');if(window.playVoice)playVoice(text)},900);
@@ -1100,7 +1131,7 @@ const PERIOD=5,CUR=[{name:'Обычный курсор',n:1,cost:3000,c:'#cfd6ff
 const icon=c=>'<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="2" y="2" width="60" height="60" rx="16" fill="#1c0638" stroke="'+c+'" stroke-width="2"/><path d="M20 12l28 25-13 1 8 14-8 4-7-15-9 9z" fill="'+c+'" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><path d="M10 14l6 3M14 7l4 6M8 24h7" stroke="'+c+'" stroke-width="3" stroke-linecap="round"/></svg>';
 const num=x=>x.toLocaleString('ru-RU');
 const own=i=>window.hasCursor?hasCursor(i):false,rate=()=>CUR.reduce((a,c,i)=>a+(own(i)?c.n:0),0);
-const best=()=>[3,2,1,0].find(own);window.cursorInfo=()=>({names:CUR.filter((c,i)=>own(i)).map(c=>c.name.replace(' курсор','').replace('Курсор ','')),rate:rate()});
+const best=()=>[3,2,1,0].find(own);window.cursorInfo=()=>({names:CUR.filter((c,i)=>own(i)).map(c=>c.name.replace(' курсор','').replace('Курсор ','')),rate:rate()*(window.ev&&ev('cursor_paradise')?2:1)});
 /* ---------- shop for cursors: bought in order, all owned cursors work together ---------- */
 const btn=document.createElement('button');btn.className='p';btn.id='curBtn';btn.textContent='🖱 Курсоры';$('left').appendChild(btn);
 const cards=CUR.map((c,i)=>{const d=document.createElement('div');d.className='card';
@@ -1133,7 +1164,7 @@ setInterval(()=>{const now=performance.now(),dt=Math.min(.25,(now-prev)/1000);pr
  const away=document.hidden||window.frozen||window.maskMode||window.locked||!window.__ready,menu=!!document.querySelector('.ov.show');
  /* cursors: keep ticking with menus open, but not before the player picked an account or guest */
  const total=rate();
- if(!away&&total&&!$('auth').classList.contains('show')){acc+=dt*total/PERIOD;
+ if(!away&&total&&!$('auth').classList.contains('show')){acc+=dt*total*(ev('cursor_paradise')?2:1)/PERIOD;
   while(acc>=1){acc--;autoClick(best())}}
  if(!away&&!menu){
   if(grabbed)wake();else idle.t+=dt;
@@ -1198,7 +1229,8 @@ async function send(keepalive){
  if(batch.length)jobs.push(post('increment_heatmap',{cells:batch}).catch(()=>merge(batch,0)));
  if(goal)jobs.push(post('increment_global_goal',{amount:goal}).then(()=>{if(server)server.current+=goal},()=>merge([],goal)));
  await Promise.all(jobs);sending=false;paint()}
-setInterval(()=>{send()},16000);
+let sentAt=Date.now();
+setInterval(()=>{if(Date.now()-sentAt>=(ev('heat_wave')?8000:16000)){sentAt=Date.now();send()}},1000);
 const flush=()=>{store();send(true)};
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flush();else loadGoal()});addEventListener('pagehide',flush);
 /* ---------- shared goal ---------- */
@@ -1245,7 +1277,7 @@ btn.onclick=async()=>{
 setInterval(()=>{if(heatOn&&!document.hidden)refresh()},20000);
 /* ---------- menu ---------- */
 const menuBtn=document.createElement('button');menuBtn.className='p';menuBtn.id='menuBtn';menuBtn.textContent='☰ Меню';$('side').prepend(menuBtn);
-const openMenu=v=>{if(v)for(const o of['auth','acc','lb','shop','set','cur','daily','reb','stats'])$(o)&&$(o).classList.remove('show');$('menu').classList.toggle('show',v);
+const openMenu=v=>{if(v)for(const o of['auth','acc','lb','shop','set','cur','daily','reb','stats','adm'])$(o)&&$(o).classList.remove('show');$('menu').classList.toggle('show',v);
  if(v){$('mAcc').textContent=(net.user?'👤 '+net.user.nickname:'👤 Войти в аккаунт')+(window.myStreak&&myStreak()?' · 🔥 '+myStreak():'')+(net.user?' · 🐾 '+pawCount():'');paint();loadGoal()}};
 menuBtn.onclick=()=>openMenu(true);$('menuClose').onclick=()=>openMenu(false);
 const press=(id,target)=>$(id).onclick=()=>{openMenu(false);$(target).click()};
@@ -1314,6 +1346,172 @@ function draw(){
  const key=JSON.stringify(rows);if(key===last)return;last=key;const list=$('statList');list.textContent='';
  for(const[k,v]of rows){const d=document.createElement('div'),a=document.createElement('span'),c=document.createElement('span');a.textContent=k;c.textContent=v;d.append(a,c);list.appendChild(d)}}
 setInterval(draw,250);
+})();
+</script>
+<style>
+#ver{position:fixed;left:6px;bottom:calc(1px + env(safe-area-inset-bottom));font:600 10px system-ui,sans-serif;color:#fff;opacity:.45;pointer-events:none}
+#badges{position:fixed;left:10px;top:175px;display:flex;flex-direction:column;gap:4px;align-items:flex-start;pointer-events:none}
+#badges div{padding:3px 8px;border-radius:9px;background:rgba(32,8,66,.8);border:1px solid #ffd21f;font-size:10.5px;white-space:nowrap}
+#gift{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(88px + env(safe-area-inset-bottom));width:max-content;max-width:90vw;min-height:44px;padding:8px 14px;display:none;background:linear-gradient(#ffd21f,#ff8a12);color:#2a0c52;border-radius:14px;border:2px solid #fff;font-size:14px}
+body.mask #badges,body.mask #gift,body.mask #ver{display:none}
+@media (orientation:landscape) and (max-height:560px){#badges{left:auto;right:64px;top:105px;align-items:flex-end}#gift{bottom:8px}}
+</style>
+<div id="badges"></div><button id="gift"></button><div id="ver"></div>
+<script>
+'use strict';
+const VERSION='v1.12';
+(()=>{
+$('ver').textContent=VERSION;
+window.EVENT_TYPES={gold_rush:'🪙 Монеты ×2',score_boom:'🏆 Очки ×2',heart_storm:'💗 Шторм сердечек',combo_frenzy:'⚡ Комбо не сгорает',phrase_rain:'💬 Дождь фраз',
+ paw_fest:'🐾 Праздник лапок',cursor_paradise:'🖱 Рай курсоров ×2',heat_wave:'🔥 Жара: монеты ×1,5',admin_generosity:'🎁 Щедрость админа',scary_night:'☠️ Страшная ночь'};
+let list=[];
+const left=e=>Math.max(0,Date.parse(e.ends_at)-Date.now());
+window.ev=type=>list.some(e=>e.event_type===type&&left(e)>0); /* the same type twice counts once */
+window.activeEvents=()=>list.filter(e=>left(e)>0);
+window.timeLeft=e=>{const s=Math.ceil(left(e)/1000);return(s>=3600?Math.floor(s/3600)+':':'')+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+const call=(path,opt)=>net.user?net.authed(path,opt):net.http(path,opt);
+async function load(){try{const r=await call('/rest/v1/active_events?select=id,event_type,ends_at&ends_at=gt.now');if(Array.isArray(r))list=r;draw()}catch(_){}}
+window.reloadEvents=load;
+/* one-time gift: the server refuses a second claim */
+const claimed=()=>{try{return JSON.parse(localStorage.getItem('5opka_gifts_'+(net.user&&net.user.user_id)))||[]}catch(_){return[]}};
+const remember=id=>{try{localStorage.setItem('5opka_gifts_'+net.user.user_id,JSON.stringify([...claimed(),id].slice(-30)))}catch(_){}};
+let claiming=false;
+const gifts=()=>activeEvents().filter(e=>e.event_type==='admin_generosity'&&(!net.user||!claimed().includes(e.id)));
+$('gift').onclick=async()=>{
+ const e=gifts()[0];if(!e||claiming)return;
+ if(!net.user)return window.toast('Войдите в аккаунт, чтобы забрать 5 000 монет');
+ claiming=true;
+ try{let r;await window.withProfile(async()=>{r=await window.rpcAny('claim_event_reward',[e.id],[['p_event_id'],['p_id'],['event_id']])});
+  if(Array.isArray(r))r=r[0];remember(e.id);
+  const no=r===false||r===0||(r&&typeof r==='object'&&(r.error||r.success===false||r.claimed===false));
+  window.toast(no?'Этот подарок уже получен':'🎁 +5 000 монет!');if(!no)buzz(80)}
+ catch(err){window.toast('Не получилось забрать: '+err.message)}finally{claiming=false;draw()}};
+function draw(){
+ const box=$('badges'),a=activeEvents(),text=a.map(e=>(EVENT_TYPES[e.event_type]||e.event_type)+' · '+timeLeft(e));
+ while(box.children.length>text.length)box.lastChild.remove();
+ text.forEach((t,i)=>{const d=box.children[i]||box.appendChild(document.createElement('div'));if(d.textContent!==t)d.textContent=t});
+ if(!matchMedia('(orientation:landscape) and (max-height:560px)').matches)box.style.top=($('cnt').getBoundingClientRect().bottom+6)+'px';else box.style.top='';
+ const g=gifts().length&&!document.querySelector('.ov.show');$('gift').style.display=g?'block':'none';
+ $('gift').textContent=net.user?'🎁 Забрать 5 000 монет':'🎁 Подарок 5 000: войдите'}
+setInterval(load,12000);setInterval(draw,500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
+load();
+})();
+</script>
+<style>
+#adm h3{margin:12px 0 0;font-size:14px;color:#d9c3ff}
+#adm .tabs{display:flex;gap:4px;margin-top:8px}#adm .tabs button{font-size:11.5px;min-height:42px;padding:0}
+#adm .tabs button.on{background:#a63cff}
+#adm input,#adm select,#adm textarea{width:100%;height:42px;margin-top:6px;font-size:16px;color:#fff;background:#1c0638;border:2px solid #a63cff;border-radius:10px;padding:0 8px}
+#adm textarea{height:90px;font:600 13px monospace;padding:8px;user-select:text}
+#adm .f{display:flex;gap:6px;align-items:center;margin-top:6px}#adm .f label{width:88px;flex:none;font-size:12px}
+#adm .f input{margin:0;flex:1;min-width:0}#adm .f button{width:40px;flex:none;margin:0;min-height:42px}
+#adm .sw{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}#adm .sw button{min-height:36px;margin:0;border:3px solid transparent}
+#adm .sw button.on{border-color:#fff;box-shadow:0 0 10px #fff}
+#adm .it{margin-top:8px;padding:8px;border-radius:10px;background:#ffffff0d;font-size:13px;word-break:break-word}
+#adm .it button{margin-top:6px;min-height:40px}
+</style>
+<div class="ov" id="adm"><div class="box">
+ <div class="head"><h2>🛠 Админ</h2><button id="admClose">✕</button></div>
+ <div class="msg" id="admMsg"></div><div id="admBody"></div>
+</div></div>
+<script>
+'use strict';
+(()=>{
+const PASS='styl228kaka'; /* a screen lock only: every admin RPC checks is_admin() on the server */
+const COLORS='#FFD700 #FF6B6B #4ECDC4 #45B7D1 #96CEB4 #FFEAA7 #DDA0DD #98D8C8 #F7DC6F #BB8FCE #85C1E9 #F8C471 #82E0AA #F1948A #85929E #73C6B6 #E59866 #D7BDE2 #AED6F1 #FAD7A0'.split(' ');
+let unlocked=false,isAdmin=false,checkedFor=null,tab='players',player=null,color=COLORS[0],busy=false;
+/* The exact argument names of some functions are unknown here, so the likely ones are tried in turn.
+   Only "function not found" moves on to the next one, so nothing runs twice. */
+window.rpcAny=async(name,values,sets)=>{let last;
+ for(const names of sets){try{const body=Object.fromEntries(values.map((v,i)=>[names[i],v]));
+   const path='/rest/v1/rpc/'+name;return await(net.user?net.authed(path,{method:'POST',body}):net.http(path,{method:'POST',body}))}
+  catch(e){if(e.code!=='PGRST202'&&e.status!==404)throw e;last=e}}
+ last.message='функция '+name+' не найдена с такими параметрами'+(last.hint?'. '+last.hint:'');throw last};
+const IDS=[['p_event_id'],['p_id'],['event_id']];
+const say=t=>$('admMsg').textContent=t||'';
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
+const btn=(box,text,fn,cls)=>{const b=el('button',cls,text);b.type='button';b.onclick=async()=>{if(busy)return;busy=true;try{await fn(b)}catch(e){say('Ошибка: '+e.message)}finally{busy=false}};box.appendChild(b);return b};
+const input=(box,type,ph,value='')=>{const i=el('input');i.type=type;i.placeholder=ph;i.value=value;i.autocomplete='off';box.appendChild(i);return i};
+/* dangerous buttons need a second tap */
+const sure=(box,text,fn)=>{let armed=0;const b=btn(box,text,async()=>{if(Date.now()-armed>4000){armed=Date.now();b.textContent='Нажмите ещё раз: '+text;return}armed=0;b.textContent=text;await fn()})};
+const rows=r=>Array.isArray(r)?r:r&&(r.players||r.data||r.results)||(r?[r]:[]);
+const uidOf=p=>p.user_id||p.id;
+const failed=r=>{if(Array.isArray(r))r=r[0];if(r===false||(r&&(r.error||r.success===false)))throw new Error(r&&r.error||'сервер отказал');return r};
+/* ---------- players ---------- */
+const NUMS=[['score','Очки'],['run_score','Очки цикла'],['coins','Монеты'],['paws','Лапки'],['rebirths','Ребёрсы'],['streak','Стрик'],['max_combo','Макс. комбо']];
+let query='',found=[];
+async function search(){const r=await rpcAny('admin_search_player',[query],[['p_query'],['query'],['p_search'],['search'],['p_text'],['q']]);found=rows(r);
+ if(player)player=found.find(p=>uidOf(p)===uidOf(player))||player}
+function playersTab(box,prefixOnly){
+ const q=input(box,'text','Ник или почта',query);
+ btn(box,'🔍 Найти',async()=>{query=q.value.trim();say('Ищу…');await search();player=found.length===1?found[0]:null;say(found.length?'':'Никого не нашлось');draw()},'go');
+ if(found.length>1||(found.length&&!player))for(const p of found.slice(0,20))btn(box,(p.nickname||'?')+' · '+(p.email||''),()=>{player=p;draw()},player&&uidOf(p)===uidOf(player)?'go':'');
+ if(!player)return;
+ box.appendChild(el('div','it',`${player.nickname} · ${player.email||'почта не пришла'} · титул: ${player.title||'нет'}`));
+ if(prefixOnly)return prefixControls(box);
+ const fields={},step=el('select');for(const v of[1,10,100,1000,10000,100000]){const o=el('option','',`шаг +/− ${v}`);o.value=v;step.appendChild(o)}step.value=100;box.appendChild(step);
+ for(const[k,name]of NUMS){const d=el('div','f'),i=el('input');i.type='number';i.value=player[k]??0;fields[k]=i;
+  const bump=s=>()=>{i.value=(+i.value||0)+s*+step.value};d.appendChild(el('label','',name));btn(d,'−',bump(-1));d.appendChild(i);btn(d,'+',bump(1));box.appendChild(d)}
+ for(const[k,name]of[['title','Титул'],['title_color','Цвет титула']]){const d=el('div','f'),i=el('input');i.value=player[k]||'';fields[k]=i;d.appendChild(el('label','',name));d.appendChild(i);box.appendChild(d)}
+ box.appendChild(el('h3','','Прокачка (upgrades)'));const up=el('textarea');up.value=JSON.stringify(player.upgrades||{});box.appendChild(up);
+ const update=async patch=>{failed(await rpcAny('admin_update_player',[uidOf(player),patch],[['p_user_id','patch'],['p_user_id','p_patch'],['user_id','patch']]));
+  Object.assign(player,patch);await search().catch(()=>{});say('✓ Сохранено');draw()};
+ btn(box,'💾 Применить изменения',async()=>{const patch={};
+  for(const[k]of NUMS)if(+fields[k].value!==+(player[k]??0))patch[k]=Math.trunc(+fields[k].value||0);
+  for(const k of['title','title_color'])if(fields[k].value!==(player[k]||''))patch[k]=fields[k].value;
+  let u;try{u=JSON.parse(up.value||'{}')}catch(_){throw new Error('в прокачке неправильный JSON')}
+  if(JSON.stringify(u)!==JSON.stringify(player.upgrades||{}))patch.upgrades=u;
+  if(!Object.keys(patch).length)return say('Нечего менять');await update(patch)},'go');
+ btn(box,'🖱 Выдать все курсоры',()=>update({upgrades:{...(player.upgrades||{}),cursors:{basic:true,gold:true,diamond:true,poverty:true}}}));
+ sure(box,'🧹 Очистить прокачку',()=>update({upgrades:{}}));
+ sure(box,'🗑 Удалить игрока',async()=>{failed(await rpcAny('admin_delete_player',[uidOf(player)],[['p_user_id'],['user_id'],['p_id']]));
+  found=found.filter(p=>p!==player);player=null;say('✓ Игрок удалён');draw()})}
+/* ---------- prefixes ---------- */
+function prefixControls(box){
+ const text=input(box,'text','Текст префикса',player.title||'');text.maxLength=40;
+ const grid=el('div','sw');box.appendChild(grid);
+ for(const c of COLORS){const b=el('button',c===color?'on':'');b.type='button';b.style.background=c;b.title=b.ariaLabel=c;b.onclick=()=>{color=c;for(const x of grid.children)x.className=x===b?'on':'';sample.style.color=c};grid.appendChild(b)}
+ const sample=el('div','it','Пример: '+(text.value||'префикс'));sample.style.color=color;text.oninput=()=>sample.textContent='Пример: '+(text.value||'префикс');box.appendChild(sample);
+ const grant=async title=>{failed(await rpcAny('admin_grant_title',[uidOf(player),title,color],[['p_user_id','p_title','p_color'],['p_user_id','p_title','p_title_color'],['p_user_id','title','color'],['user_id','title','color']]));
+  player.title=title;say(title?'✓ Префикс выдан':'✓ Префикс снят');draw()};
+ btn(box,'🎖 Выдать',()=>{const t=text.value.trim();if(!t)return say('Введите текст префикса');return grant(t)},'go');
+ btn(box,'✖ Снять',()=>grant(''))}
+/* ---------- events ---------- */
+let pick_='random';
+function eventsTab(box){
+ const active=activeEvents();box.appendChild(el('h3','',`Активные: ${active.length}`));
+ for(const e of active){const d=el('div','it',`#${e.id} · ${EVENT_TYPES[e.event_type]||e.event_type} · осталось ${timeLeft(e)}`);box.appendChild(d);
+  btn(d,'⏹ Остановить',async()=>{failed(await rpcAny('admin_stop_event',[e.id],IDS));await reloadEvents();say('✓ Остановлен');draw()})}
+ const s=el('select');for(const[v,n]of[['random','🎲 Случайный из 10'],...Object.entries(EVENT_TYPES)]){const o=el('option','',n);o.value=v;s.appendChild(o)}s.value=pick_;s.onchange=()=>pick_=s.value;box.appendChild(s);
+ let warned=false;
+ btn(box,'🎉 Устроить ивент (2 часа)',async()=>{
+  if(activeEvents().length>=2&&!warned){warned=true;return say('Уже идут '+activeEvents().length+' ивента. Нажмите ещё раз, чтобы добавить.')}
+  const keys=Object.keys(EVENT_TYPES),type=pick_==='random'?keys[Math.random()*keys.length|0]:pick_;
+  failed(await rpcAny('admin_start_event',[type],[['p_event_type'],['p_type'],['event_type'],['p_event']]));await reloadEvents();say('✓ Запущен: '+EVENT_TYPES[type]);draw()},'go');
+ sure(box,'⛔ Остановить все',async()=>{failed(await rpcAny('admin_stop_all_events',[],[[]]));await reloadEvents();say('✓ Все остановлены');draw()})}
+/* ---------- shared goal ---------- */
+async function globalTab(box){
+ const cur=input(box,'number','current_hits'),goal=input(box,'number','goal_hits');
+ btn(box,'💾 Изменить общую цель',async()=>{if(cur.value===''||goal.value==='')return say('Заполните оба поля');
+  failed(await rpcAny('admin_set_global_goal',[Math.trunc(+cur.value),Math.trunc(+goal.value)],[['p_current','p_goal'],['p_current_hits','p_goal_hits'],['p_current_hits','p_goal'],['current_hits','goal_hits'],['new_current','new_goal']]));say('✓ Изменено')},'go');
+ try{const r=(await net.authed('/rest/v1/global_goal?select=current_hits,goal_hits&id=eq.1'))[0];if(r){cur.value=r.current_hits;goal.value=r.goal_hits}}catch(_){say('Не удалось прочитать цель')}}
+/* ---------- panel ---------- */
+function draw(){
+ const body=$('admBody');body.textContent='';
+ if(!unlocked){const p=input(body,'password','Пароль админа');const go=()=>{if(p.value!==PASS)return say('Неверный пароль');unlocked=true;say('');draw()};
+  btn(body,'Войти',go,'go');p.onkeydown=e=>{if(e.key==='Enter')go()};return}
+ const tabs=el('div','tabs');body.appendChild(tabs);
+ for(const[k,n]of[['players','Игроки'],['prefix','Префиксы'],['events','Ивенты'],['global','Глобально']])btn(tabs,n,()=>{tab=k;say('');draw()},k===tab?'on':'');
+ const box=el('div');body.appendChild(box);
+ if(tab==='players')playersTab(box);else if(tab==='prefix')playersTab(box,true);else if(tab==='events')eventsTab(box);else globalTab(box)}
+const menuBtn=el('button','','🛠 Админ-панель');menuBtn.id='mAdm';menuBtn.type='button';menuBtn.hidden=true;$('menuList').appendChild(menuBtn);
+menuBtn.onclick=async()=>{$('menu').classList.remove('show');$('adm').classList.add('show');say('');await reloadEvents();draw()};
+$('admClose').onclick=()=>$('adm').classList.remove('show');
+async function check(){const id=net.user&&net.user.user_id;if(id===checkedFor)return;checkedFor=id;isAdmin=false;unlocked=false;player=null;found=[];menuBtn.hidden=true;$('adm').classList.remove('show');
+ if(!id)return;
+ try{let r=await rpcAny('is_admin',[],[[]]);if(Array.isArray(r))r=r[0];if(r&&typeof r==='object')r=Object.values(r)[0];isAdmin=r===true;menuBtn.hidden=!isAdmin}catch(_){checkedFor=null}}
+setInterval(check,3000);check();
 })();
 </script>
 <style>
