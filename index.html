@@ -668,13 +668,13 @@ function renderTop(){const list=$('list');list.textContent='';
  if($('rebBtn'))$('rebBtn').hidden=top!=='score';
  $('mine').textContent=top==='combo'?'Ваш рекорд комбо: '+myCombo():'';
  if(!rows)return;const field=top==='score'?'score':'max_combo';
- rows.forEach((r,i)=>{const li=el('li',S&&r.user_id===S.user_id?'me':'');const who=el('span','who');who.append(el('b','',r.nickname||'Без имени'));if(r.title){const t=el('i','title',r.title);if(/^#[0-9a-f]{6}$/i.test(r.title_color||''))t.style.color=r.title_color;who.append(t)}if(r.streak>0)who.append(el('i','','🔥 '+r.streak));if(r.rebirths>0)who.append(el('i','','♻️ '+r.rebirths));li.append(el('span','',['🥇','🥈','🥉'][i]||i+1+'.'),who,el('span','',(top==='combo'?'×':'')+r[field]));list.appendChild(li)});
+ rows.forEach((r,i)=>{const li=el('li',S&&r.user_id===S.user_id?'me':'');const who=el('span','who');who.append(window.avatar(r.avatar_url),el('b','',r.nickname||'Без имени'));who.onclick=()=>window.openProfile(r.nickname,r.user_id);if(r.title){const t=el('i','title',r.title);if(/^#[0-9a-f]{6}$/i.test(r.title_color||''))t.style.color=r.title_color;who.append(t)}if(r.streak>0)who.append(el('i','','🔥 '+r.streak));if(r.rebirths>0)who.append(el('i','','♻️ '+r.rebirths));li.append(el('span','',['🥇','🥈','🥉'][i]||i+1+'.'),who,el('span','',(top==='combo'?'×':'')+r[field]));list.appendChild(li)});
  if(!rows.length)list.appendChild(el('li','','Пока пусто. Будьте первым!'))}
 async function loadTop(){
  if(loadingTop)return;loadingTop=true;const which=top;nextLoad=Date.now()+PERIOD;$('lbRefresh').disabled=true;$('lbMsg').textContent=rows?'':'Загрузка…';
  try{await save().catch(()=>{});await saveCombo().catch(()=>{});
   /* user_id is read only to highlight your own row */
-  const q='/rest/v1/leaderboard?select=user_id,nickname,score,max_combo,streak,rebirths,title,title_color,updated_at&limit=50&'+(which==='score'?'order=score.desc':'max_combo=gt.0&order=max_combo.desc');
+  const q='/rest/v1/leaderboard?select=user_id,nickname,score,max_combo,streak,rebirths,title,title_color,avatar_url,updated_at&limit=50&'+(which==='score'?'order=score.desc':'max_combo=gt.0&order=max_combo.desc');
   const got=S?await authed(q):await http(q);if(which===top){rows=got;lastLoad=Date.now();$('lbMsg').textContent='';renderTop()}}
  catch(e){$('lbMsg').textContent='Не удалось обновить таблицу. '+human(e)}
  finally{loadingTop=false;$('lbRefresh').disabled=false;if(which!==top)loadTop()}}
@@ -867,7 +867,7 @@ async function pushStreak(p){if(!uid||P!==p)return;
  if(key!=='{}'&&p.sent!==key){const r=await lbPatch(extra);if(r.length)p.sent=key}}
 /* ---------- rebirths, paws, titles (the server owns them) ---------- */
 const TITLE_NAMES={prefix_bucky:'кривозубый крестьянин'};
-const titleList=v=>(Array.isArray(v)?v:v&&typeof v==='object'?Object.keys(v).filter(k=>v[k]):[]).map(t=>TITLE_NAMES[t]||String(t));
+const titleList=v=>(Array.isArray(v)?v:v&&typeof v==='object'?Object.keys(v).filter(k=>v[k]):[]).map(t=>t&&typeof t==='object'?t.text:TITLE_NAMES[t]||String(t)).filter(Boolean);
 function adopt(p,row){p.rebirths=+row.rebirths||0;p.paws=+row.paws||0;p.title=row.title||'';p.color=row.title_color||'#FFD700';p.owned=titleList(row.titles_owned);p.run=+row.run_score||0}
 /* base is in hundredths of a coin; combo, x2 and rebirths multiply it. Kept in millionths, so nothing is lost. */
 function earn(base,comboPct=0){P.frac+=base*(100+comboPct)*(100+25*P.rebirths)*(1+lvl('x2coins'))*(ev('gold_rush')?2:1)*(ev('heat_wave')?1.5:1);const g=Math.floor(P.frac/1e6);P.frac-=g*1e6;P.delta+=g;return g}
@@ -942,10 +942,7 @@ function drawProfile(){const key=JSON.stringify([uid,net.user&&net.user.email,P.
  line(`♻️ Перерождений: ${P.rebirths} · множитель ×${num(1+.25*P.rebirths)}`);
  line(P.rebirths<MAXR?`Очки цикла: ${num(runNow())} / ${num(need(P.rebirths))}`:'Очки цикла: '+num(runNow()));
  line('🐾 Лапки фембоя: '+P.paws);
- const all=[...new Set([...P.owned,P.title].filter(Boolean))];if(!all.length)return;
- const s=document.createElement('select');for(const t of['',...all]){const o=document.createElement('option');o.value=t;o.textContent=t||'Без титула';s.appendChild(o)}s.value=P.title;
- s.onchange=async()=>{const t=s.value;try{await net.authed('/rest/v1/profiles?user_id=eq.'+uid,{method:'PATCH',body:{title:t||null}});await lbPatch({title:t||null});P.title=t;P.sent='';write();say_('Титул сохранён')}catch(e){say_(why(e));s.value=P.title}};
- prof.appendChild(s)}
+ const b=document.createElement('button');b.type='button';b.textContent='👤 Мой профиль';b.onclick=()=>window.openProfile();prof.appendChild(b)}
 function drawPaws(){$('bal').textContent='🪙 '+num(coins())+' · 🐾 '+P.paws;
  const own=hasPrefix(),b=prefixCard.querySelector('button');b.textContent=own?'✓ КУПЛЕН':'Купить · 🪙 10 000 + 1 🐾';
  b.disabled=own||!uid||coins()<10000||P.paws<1;b.className=b.disabled?'':'go'}
@@ -1363,7 +1360,7 @@ body.mask #badges,body.mask #gift,body.mask #ver{display:none}
 <div id="badges"></div><button id="gift"></button><div id="ver"></div>
 <script>
 'use strict';
-const VERSION='v1.14';
+const VERSION='v1.15';
 (()=>{
 $('ver').textContent=VERSION;
 window.EVENT_TYPES={gold_rush:'🪙 Монеты ×2',score_boom:'🏆 Очки ×2',heart_storm:'💗 Шторм сердечек',combo_frenzy:'⚡ Комбо не сгорает',phrase_rain:'💬 Дождь фраз',
@@ -1455,7 +1452,15 @@ function playersTab(box,prefixOnly){
  if(found.length>1||(found.length&&!player))for(const p of found.slice(0,20))btn(box,(p.nickname||'?')+' · '+(p.email||''),()=>{player=p;draw()},player&&uidOf(p)===uidOf(player)?'go':'');
  if(!player)return;
  box.appendChild(el('div','it',`${player.nickname} · ${player.email||'почта не пришла'} · титул: ${player.title||'нет'}`));
+ btn(box,'👤 Открыть профиль: '+player.nickname,()=>window.openProfile(player.nickname,uidOf(player)));
  if(prefixOnly)return prefixControls(box);
+ {const act=async(name,body)=>{failed(await net.authed('/rest/v1/rpc/'+name,{method:'POST',body:{p_user_id:uidOf(player),...body}}));await search().catch(()=>{});window.reloadTop();say('✓ Сохранено');draw()};
+ const a=window.avatar(player.avatar_url,true);box.appendChild(a);
+ btn(box,'📷 Сменить аватар',()=>window.pickAvatar(uidOf(player),url=>act('admin_set_avatar',{p_url:url})));
+ for(const[f,name]of[['bio','описание'],['avatar','аватар']]){const on=!!player[f+'_locked'];
+  btn(box,(on?'🔒 Разблокировать ':'🔓 Заблокировать ')+name,()=>act('admin_set_lock',{p_field:f,p_locked:!on}),on?'go':'')}
+ const t=el('textarea');t.maxLength=420;t.placeholder='Описание';t.value=player.bio||'';box.appendChild(t);
+ btn(box,'Применить описание',async()=>{failed(await rpcAny('admin_update_player',[uidOf(player),{bio:t.value}],[['p_user_id','patch'],['p_user_id','p_patch'],['user_id','patch']]));await search().catch(()=>{});say('✓ Сохранено');draw()})}
  const step=el('select');for(const v of[1,10,100,1000,10000,100000]){const o=el('option','',`шаг +/− ${v}`);o.value=v;step.appendChild(o)}step.value=100;box.appendChild(step);
  const fields={},deltas=[];
  /* one row: − [delta] + and a preview; the result never goes below 0 or above max */
@@ -1746,4 +1751,71 @@ mk('gear','⚙️','Настройки').onclick=()=>open_(true);$('setClose').o
 paint();
 })();
 </script>
+<style>#pf{z-index:11}#pf textarea{width:100%;height:96px;margin-top:6px;padding:8px;font-size:15px;font-weight:600;font-family:inherit;color:#fff;background:#1c0638;border:2px solid #a63cff;border-radius:10px;user-select:text}
+#pf button{margin-top:8px}#pf .st{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin-top:8px;font-size:13px}#pf .row2{margin-top:8px;padding:8px;border-radius:10px;background:#ffffff0d;word-break:break-word;white-space:pre-wrap}
+.ava{display:inline-block;flex:none;width:24px;height:24px;background:#4CAF50 center/cover;vertical-align:middle}.ava.big{display:block;width:128px;height:128px;margin:8px auto;border-radius:12px}#list li .who{cursor:pointer;align-items:center}</style>
+<div class="ov" id="pf"><div class="box"></div></div>
+<script>(()=>{
+const BASE='https://ujfwcfeguubcfxyqjinr.supabase.co',KEY='sb_publishable_7IdqIoMGqrYWBEa-iNLUqA_VruEH9O4',PUB=BASE+'/storage/v1/object/public/avatars/';
+const ov=document.getElementById('pf'),box=ov.firstElementChild;
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+const say=t=>window.toast&&window.toast(t);
+const EMOJI=/(?![©®™])[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u{FE0F}\u{20E3}\u{200D}\u{E0020}-\u{E007F}]/gu;
+const LOCKS={avatar_locked:'Администратор запретил менять аватарку',bio_locked:'Администратор запретил менять описание'};
+const hex=c=>/^#[0-9a-f]{6}$/i.test(c||'')?c:'#FFD700';
+window.avatar=(url,big)=>{const a=el('span','ava'+(big?' big':''));if(typeof url==='string'&&url.startsWith(PUB))a.style.backgroundImage=`url("${encodeURI(decodeURI(url))}")`;return a};
+async function rpc(name,body={}){const net=window.net;
+ try{let r=await (net.user?net.authed:net.http)('/rest/v1/rpc/'+name,{method:'POST',body});const x=Array.isArray(r)?r[0]:r;
+  if(x&&(x.error||x.ok===false||x.success===false))throw new Error(x.error||x.message||'сервер отказал');return r}
+ catch(e){for(const k in LOCKS)if(String(e.message).includes(k))throw new Error(LOCKS[k]);throw e}}
+const one=r=>{if(Array.isArray(r))r=r[0];return r&&(r.profile||r.player||r.data)||r};
+/* pick a photo, crop to a 256x256 JPEG and upload it into the folder of user `id` */
+window.pickAvatar=(id,apply)=>{const f=el('input');f.type='file';f.accept='image/*';
+ f.onchange=async()=>{const file=f.files[0];if(!file)return;
+  try{const head=await file.slice(0,4).text();if(file.type==='image/gif'||head==='GIF8')return say('GIF загружать нельзя');
+   say('Загружаю фото…');
+   const src=URL.createObjectURL(file),img=new Image();img.src=src;await img.decode().finally(()=>URL.revokeObjectURL(src));
+   const s=Math.min(img.naturalWidth,img.naturalHeight),c=el('canvas');c.width=c.height=256;const g=c.getContext('2d');g.fillStyle='#4CAF50';g.fillRect(0,0,256,256);
+   g.drawImage(img,(img.naturalWidth-s)/2,(img.naturalHeight-s)/2,s,s,0,0,256,256);
+   const blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.85));
+   await rpc('get_my_profile'); /* refreshes an expired token before the upload */
+   const path=`${id}/avatar_${Date.now()}.jpg`,res=await fetch(BASE+'/storage/v1/object/avatars/'+path,{method:'POST',headers:{Authorization:'Bearer '+window.net.user.access_token,apikey:KEY,'Content-Type':'image/jpeg'},body:blob});
+   if(!res.ok)throw new Error('загрузка не прошла ('+res.status+')');
+   await apply(PUB+path);say('✓ Аватарка обновлена');window.reloadTop()}
+  catch(e){say(Object.values(LOCKS).includes(e.message)?e.message:'Ошибка: '+e.message)}};
+ f.click()};
+let token=0;
+const btn=(text,fn,cls='')=>{const b=el('button',cls,text);b.type='button';b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){say('Ошибка: '+e.message)}finally{b.disabled=false}};box.appendChild(b);return b};
+const close=()=>{token++;ov.classList.remove('show')};
+const show=()=>{box.textContent='';ov.classList.add('show')};
+window.openProfile=async(nick,id)=>{const me=window.net.user,own=!!me&&(!id&&!nick||id===me.user_id),my=++token;
+ if(!own&&!nick)return;
+ show();box.append(el('div','','Загрузка…'));btn('Закрыть',close);
+ let p;try{p=one(await rpc(own?'get_my_profile':'get_public_profile',own?{}:{p_nickname:nick}));if(!p)throw new Error('профиль не найден')}
+ catch(e){if(my===token)box.firstChild.textContent='Не удалось открыть профиль: '+e.message;return}
+ if(my!==token)return;draw(p,own)};
+const titles=p=>(Array.isArray(p.titles_owned)?p.titles_owned:[]).map(t=>typeof t==='string'?{text:t}:t).filter(t=>t&&t.text);
+const titleEl=(text,color)=>{const t=el('div','row2',text||'Без префикса');if(text)t.style.color=hex(color);return t};
+function draw(p,own){show();const me=window.net.user;
+ box.append(el('h2','',p.nickname||own&&me.nickname||'Без имени'),window.avatar(p.avatar_url,true));
+ if(own){if(p.avatar_locked)box.append(el('div','row2',LOCKS.avatar_locked));
+  else btn('📷 Сменить аватар',()=>window.pickAvatar(me.user_id,async url=>{await rpc('set_avatar',{p_url:url});await window.openProfile()}));
+  if(me.email)box.append(el('div','row2','✉️ '+me.email))}
+ box.append(titleEl(p.title,p.title_color));
+ if(own){const t=el('textarea');t.maxLength=420;t.value=p.bio||'';t.placeholder='О себе (до 420 символов, без эмодзи)';t.readOnly=!!p.bio_locked;
+  t.oninput=()=>{const v=t.value.replace(EMOJI,'');if(v!==t.value){t.value=v;say('Эмодзи в описании запрещены')}};box.append(t);
+  if(p.bio_locked)box.append(el('div','row2',LOCKS.bio_locked));
+  else btn('💾 Сохранить описание',async()=>{const v=t.value.replace(EMOJI,'').slice(0,420);await rpc('set_bio',{p_bio:v});p.bio=v;say('✓ Описание сохранено')})}
+ else box.append(el('div','row2',p.bio||'Описания пока нет'));
+ const st=el('div','st');for(const[n,v]of[['Монеты',p.coins],['Общие очки',p.score??p.total_score],['Очки цикла',p.run_score],['Лапки',p.paws],['Ребёрсы',p.rebirths],['Стрик',p.streak],['Макс. комбо',p.max_combo]])
+  st.append(el('span','',n),el('b','',v==null?'—':Number(v).toLocaleString('ru-RU')));box.append(st);
+ if(own)btn('🏷 Мои префиксы',()=>prefixes(p),'go');
+ btn('Закрыть',close)}
+function prefixes(p){show();box.append(el('h2','','Мои префиксы'));const list=titles(p);
+ if(!list.length)box.append(el('div','row2','У тебя пока нет префиксов'));
+ const wear=async(text,color)=>{await window.withProfile(()=>rpc('set_active_title',{p_title:text}));p.title=text;p.title_color=color;window.reloadTop();prefixes(p)};
+ for(const t of list){const on=p.title===t.text,row=titleEl(t.text,t.color);if(on)row.append(el('b','',' · Надет'));box.append(row);
+  btn(on?'Снять':'Надеть',()=>wear(on?'':t.text,on?'':t.color),on?'':'go')}
+ btn('← Назад',()=>draw(p,true));btn('Закрыть',close)}
+})()</script>
 </body></html>
